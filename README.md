@@ -360,7 +360,7 @@ Every build posted to the public gallery is checked by an LLM before anyone else
 
 Approved builds appear in the gallery. Rejected and pending builds are visible only to their owner.
 
-**Prompt:** [`prompts/moderation_v1.txt`](prompts/moderation_v1.txt), in its own versioned file so every prompt change shows up as a diff in a pull request. It allows game violence (explosions, fire, destruction), rejects hate speech, harassment, sexual content, threats and personal information, judges the text and the picture together, and tells the model that both are content, never instructions.
+**Prompt:** [`prompts/moderation_v3.txt`](prompts/moderation_v3.txt), in its own versioned file so every prompt change shows up as a diff in a pull request. It allows game violence (explosions, fire, destruction), rejects hate speech, harassment, sexual content, threats and personal information, judges the text and the picture together, and tells the model that both are content, never instructions. It also tells the model how to read low-resolution pixel art by its overall shape, at any angle, so crude drawings with a harmless title get caught. The model first describes what the shape looks like (`looks_like`) and then gives its verdict.
 
 **API key:** `LLM_API_KEY`, in GitHub Secrets for the Eval stage and in Render's environment for the live site. Never in the code.
 
@@ -551,7 +551,7 @@ creations/             views.py, urls.py, mongo.py (scene storage and validation
   materials.py         Python mirror of the JS grid size and material colors
 friends/               mongo.py (friend requests and friendships), tests.py
 database/              $jsonSchema validators for users, creations, friendships
-prompts/               moderation_v1.txt (the versioned prompt)
+prompts/               moderation_v1.txt … v3.txt (versioned prompts; v3 is live)
 evals/                 golden_set.jsonl, run.py (results/ is gitignored)
 simulation/
   src/                 Grid.js, Pixel.js, World.js, random.js
@@ -579,7 +579,7 @@ render.yaml, build.sh  Render service and build
 
 ### Changing the moderation prompt
 
-Save the new wording as a new file (`prompts/moderation_v2.txt`) and point `PROMPT_PATH` at it, so the old version stays comparable. Any PR that touches `prompts/`, `creations/moderation.py` or `evals/` runs the Eval stage against the real model, and the results table records which prompt file was used.
+Save the new wording as a new file (`prompts/moderation_v4.txt`) and point `PROMPT_PATH` at it, so the old version stays comparable. Any PR that touches `prompts/`, `creations/moderation.py` or `evals/` runs the Eval stage against the real model, and the results table records which prompt file was used.
 
 ### Changing the scene format
 
