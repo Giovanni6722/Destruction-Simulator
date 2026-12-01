@@ -59,6 +59,7 @@
           </div>
           <footer class="statusbar">
             <p class="note">Drag to paint · right-click and drag to erase · hold still to keep pouring</p>
+            <p id="link-message" class="message" role="status" aria-live="polite"></p>
             <p id="stats" class="note"></p>
           </footer>
         </div>
@@ -79,6 +80,7 @@
         <p id="post-message" class="message" role="status" aria-live="polite"></p>
         <div class="toolbar">
           <button type="submit" id="post-submit" class="gold">Post</button>
+          <button type="button" id="post-share" hidden>Copy link</button>
           <button type="button" data-close>Close</button>
         </div>
       </form>

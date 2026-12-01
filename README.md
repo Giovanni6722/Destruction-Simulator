@@ -161,7 +161,7 @@ The diagram predates moderation. Behind the system boundary today are MongoDB At
 
 ### UI
 
-The app is a single page with an early-2000s retro game look. It has a material palette, brush sizes and shapes, a speed setting (¼× to 4×), Pause / Step / Undo / Erase / Clear buttons, and an FPS and particle counter. Two dialogs handle sharing: **Post build** and **Browse builds**.
+The app is a single page with an early-2000s retro game look. It has a material palette, brush sizes and shapes, a speed setting (¼× to 4×), Pause / Step / Undo / Erase / Clear buttons, and an FPS and particle counter. Two dialogs handle sharing: **Post build** and **Browse builds**. The gallery shows a preview of each build, and an approved build's **Copy link** gives a `?build=<id>` address that loads it when the page opens. The page border is a seasonal picture set by `--backdrop` in `style.css`.
 
 ### UX flow
 
@@ -260,9 +260,9 @@ All four must pass before you open a pull request. The pipeline's Test stage run
 
 ```bash
 python manage.py check        # Django system checks
-python manage.py test         # backend: 95 tests
-cd simulation && npm test     # engine: 83 tests
-cd frontend && npm test       # frontend: 35 tests
+python manage.py test         # backend: 96 tests
+cd simulation && npm test     # engine: 84 tests
+cd frontend && npm test       # frontend: 41 tests
 ```
 
 ### Tests, the database and the LLM
@@ -462,7 +462,7 @@ We used Claude to help plan the moderation feature, draft the eval suite and gol
 
 ## Test Plan Overview
 
-Four kinds of automated test, plus an evaluation suite for the LLM, and the system checks we haven't automated yet. **207 automated tests**, all passing on `main`.
+Four kinds of automated test, plus an evaluation suite for the LLM, and the system checks we haven't automated yet. **221 automated tests**, all passing on `main`.
 
 ### 1. Engine and frontend unit tests — one rule at a time
 
@@ -473,18 +473,19 @@ Scope: a hand-built small grid, run for N ticks with a fixed seed, compared to t
 | `simulation/test/Grid.test.js` | 6 | Bounds, empty cells, swap, counting by type |
 | `simulation/test/Pixel.test.js` | 11 | Density rules: heavier sinks, lighter rises, static never moves, per-instance state is independent |
 | `simulation/test/World.test.js` | 11 | Every pixel updates exactly once per tick, even when pushed into a row already scanned. Also covers `tryMove` rules and that the random generator is reproducible |
-| `simulation/test/materials.test.js` | 55 | Each material and reaction: sand piles, oil floats, steam escapes from under water, fire turns water to steam, wood burns from the top, metal heats, conducts, cools from the outside in, boils water and rusts |
-| `frontend/test/brush.test.js` | 8 | Brush shapes and sizes, gap-free line painting, painting never overwrites, erasing clears |
+| `simulation/test/materials.test.js` | 56 | Each material and reaction: sand piles, oil floats, steam escapes from under water, fire turns water to steam, wood burns from the top, metal heats, conducts, cools from the outside in, boils water and rusts |
+| `frontend/test/brush.test.js` | 9 | Brush shapes and sizes (the star and trapezoid are hand-drawn and symmetric), gap-free line painting, painting never overwrites, erasing clears |
 | `frontend/test/renderer.test.js` | 11 | Material shading (fire, water depth, wet sand, stone), and nothing moves on screen while paused |
 | `frontend/test/hover.test.js` | 10 | Hover particles and the growing vine on material names |
+| `frontend/test/gallery.test.js` | 11 | Post never saves a build twice, gallery previews, Copy link only on approved builds, share links load (and can be undone) |
 
 Example: "a pixel moving into an already-visited row is updated only once per tick." Without that guarantee a falling grain could move twice in one tick, and the bug only shows up when a pixel crosses into a row the scan already passed.
 
-(`npm test` reports 84 because `node --test` also runs `test/helpers.js` as a file with no tests in it.)
+(`npm test` reports 85 because `node --test` also runs `test/helpers.js` as a file with no tests in it.)
 
 ### 2. Invariant tests — properties that must always hold
 
-Scope: a random mix of materials, run for many ticks under three different seeds. These are in `materials.test.js` (9 of the 55) and come straight from our original test plan.
+Scope: a random mix of materials, run for many ticks under three different seeds. These are in `materials.test.js` (9 of the 56) and come straight from our original test plan.
 
 - **Pixel counts are conserved every tick**: nothing is created or destroyed from thin air.
 - **Stone never moves.**
@@ -509,7 +510,7 @@ Scope: a real HTTP request through routing, the view, sessions, CSRF, validation
 | File | Cases | What it proves |
 |---|---|---|
 | `accounts/tests.py` | 26 | Registration validation and duplicates (case-insensitive email), login, logout, profile and updates, the CSRF endpoint, JSON arrays rejected |
-| `creations/test_api.py` | 11 | Posting requires login, a post is moderated, a timeout leaves it pending, only owners see their pending builds, the gallery shows approved builds only |
+| `creations/test_api.py` | 12 | Posting requires login, a post is moderated, a timeout leaves it pending, only owners see their pending builds, the gallery shows approved builds only |
 | `config/tests.py` | 2 | `/health/` answers and reports the deployed commit |
 
 These catch what unit tests can't: a URL that stopped resolving, a view returning the wrong status code, or an endpoint that forgot to require a login.

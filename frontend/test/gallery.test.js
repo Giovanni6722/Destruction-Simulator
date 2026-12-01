@@ -1,32 +1,45 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { setupGallery } from '../src/gallery.js';
+import { createPixel } from '../../simulation/src/materials/index.js';
+import { setupGallery, shareLink } from '../src/gallery.js';
 
 // A fake page with only the elements gallery.js touches, and a fake fetch that records
 // every build sent to the server. The frontend has no npm packages, so there is no jsdom.
 const IDS = ['post-dialog', 'gallery-dialog', 'post-build', 'browse-builds', 'post-form',
-  'post-submit', 'register', 'login-fields', 'post-message', 'gallery-list'];
+  'post-submit', 'post-share', 'register', 'login-fields', 'post-message', 'gallery-list', 'link-message'];
 const CREATE = '/api/creations/create/';
 
 function fakeElement() {
   return {
-    hidden: false, disabled: false, textContent: '', className: '', open: false,
+    hidden: false, disabled: false, textContent: '', className: '', open: false, children: [],
     showModal() { this.open = true; },
     close() { this.open = false; },
     reset() {},
-    replaceChildren() {},
+    append(...children) { this.children.push(...children); },
+    replaceChildren(...children) { this.children = children; },
+    // A canvas context that keeps the last image put on it.
+    getContext() {
+      this.ctx ??= { createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData(image) { this.image = image; } };
+      return this.ctx;
+    },
   };
 }
 
 const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
+const build = (id, cells, moderation_status = 'approved') => ({
+  id, title: `Build ${id}`, description: '', created_at: '2026-12-01T00:00:00Z', moderation_status,
+  simulation_data: { version: 1, width: 2, height: 2, cells },
+});
+const SAVED = { lake: build('lake', ['water', null, null, 'sand']) };
 
-function setup({ verdict = 'approved', createResponses } = {}) {
+function setup({ verdict = 'approved', createResponses, search } = {}) {
   const page = Object.fromEntries(IDS.map((id) => [id, fakeElement()]));
   page['post-form'].values = { title: 'Sand castle', description: 'yurrr' };
   const posted = [];
   const responses = createResponses ?? [];
+  if (search) globalThis.location = { search, href: `https://ds.test/frontend/${search}` };
 
-  globalThis.document = { getElementById: (id) => page[id], querySelectorAll: () => [] };
+  globalThis.document = { getElementById: (id) => page[id], querySelectorAll: () => [], createElement: fakeElement };
   globalThis.FormData = class { constructor(form) { this.values = form.values; } get(key) { return this.values[key] ?? null; } };
   globalThis.fetch = async (path, options = {}) => {
     if (path === '/api/accounts/profile/') return json(200, { username: 'gio' });
@@ -36,15 +49,27 @@ function setup({ verdict = 'approved', createResponses } = {}) {
       const next = responses.shift();
       return next ? next() : json(201, { moderation_status: verdict });
     }
+    if (path === '/api/creations/') return json(200, { creations: [SAVED.lake] });
+    if (path === '/api/creations/mine/') return json(200, { creations: [build('mine', [null, null, 'stone', 'stone'], 'pending')] });
+    const id = path.match(/^\/api\/creations\/(\w+)\/$/)?.[1];
+    if (id) return SAVED[id] ? json(200, SAVED[id]) : json(404, { error: 'Creation not found.' });
     throw new Error(`Unexpected request to ${path}`);
   };
 
-  const world = { grid: { cells: [null, { type: 'sand' }, { type: 'stone' }, null] } };
-  setupGallery(world, 2, 2, () => null);
+  const world = {
+    grid: { cells: [null, { type: 'sand' }, { type: 'stone' }, null] },
+    set(x, y, pixel) { this.grid.cells[y * 2 + x] = pixel; },
+  };
+  let undoSteps = 0;
+  const { shared } = setupGallery(world, 2, 2, createPixel, () => { undoSteps++; });
 
   return {
     page,
     posted,
+    world,
+    shared,
+    get undoSteps() { return undoSteps; },
+    types: () => world.grid.cells.map((pixel) => pixel?.type ?? null),
     openPostDialog: () => page['post-build'].onclick(),
     // Like a real browser: a disabled submit button can't submit the form.
     clickPost: () => {
@@ -59,6 +84,53 @@ afterEach(() => {
   delete globalThis.document;
   delete globalThis.FormData;
   delete globalThis.fetch;
+  delete globalThis.location;
+});
+
+test('a share link is this page with ?build=<id>, without any old build or #anchor', () => {
+  assert.equal(shareLink('lake', 'https://ds.test/frontend/?build=old#top'), 'https://ds.test/frontend/?build=lake');
+});
+
+test('opening a share link loads that build, saving an undo step first', async () => {
+  const gallery = setup({ search: '?build=lake' });
+  await gallery.shared;
+  assert.deepEqual(gallery.types(), ['water', null, null, 'sand']);
+  assert.equal(gallery.undoSteps, 1);
+  assert.equal(gallery.page['link-message'].className, 'message ok');
+});
+
+test('a share link to a missing build says so and leaves the canvas alone', async () => {
+  const gallery = setup({ search: '?build=gone' });
+  await gallery.shared;
+  assert.deepEqual(gallery.types(), [null, 'sand', 'stone', null]);
+  assert.equal(gallery.page['link-message'].className, 'message bad');
+});
+
+test('Browse builds shows a preview of each build; only approved ones get a Copy link', async () => {
+  const gallery = setup();
+  await gallery.page['browse-builds'].onclick();
+  const [approved, pending] = gallery.page['gallery-list'].children;
+  const thumb = approved.children[0];
+  assert.equal(thumb.className, 'thumb');
+  const pixel = (i) => [...thumb.ctx.image.data.slice(i * 4, i * 4 + 3)];
+  assert.deepEqual(pixel(1), [11, 13, 18], 'an empty cell is the screen background');
+  assert.notDeepEqual(pixel(0), pixel(1), 'the water cell is drawn');
+  const buttons = (card) => card.children.at(-1).children;
+  assert.deepEqual(buttons(approved).map((b) => b.textContent), ['Load', 'Copy link']);
+  assert.deepEqual(buttons(pending).map((b) => b.textContent), ['Load']);
+
+  buttons(approved)[0].onclick();
+  assert.deepEqual(gallery.types(), ['water', null, null, 'sand']);
+  assert.equal(gallery.undoSteps, 1, 'Load can be undone');
+});
+
+test('only an approved post offers a Copy link', async () => {
+  for (const verdict of ['approved', 'rejected', 'pending']) {
+    const gallery = setup({ verdict });
+    await gallery.openPostDialog();
+    await gallery.clickPost();
+    assert.equal(gallery.page['post-share'].hidden, verdict !== 'approved', verdict);
+  }
 });
 
 test('clicking Post again after a successful post does not save the build twice', async () => {
