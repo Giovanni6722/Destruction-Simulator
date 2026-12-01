@@ -45,13 +45,15 @@
                   <option value="4">4×</option>
                 </select>
               </label>
-              <button id="pause">Pause</button>
+              <button id="pause" title="Pause (Space)">Pause</button>
               <button id="step" disabled>Step</button>
-              <button id="undo" disabled>Undo</button>
-              <button id="erase" aria-pressed="false">Erase</button>
+              <button id="undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
+              <button id="erase" title="Erase (E)" aria-pressed="false">Erase</button>
               <button id="clear">Clear</button>
               <button id="post-build" class="gold">Post Build</button>
               <button id="browse-builds">Browse Builds</button>
+              <button id="save-picture" title="Download the canvas as a PNG">Save Picture</button>
+              <button id="show-shortcuts" title="Keyboard shortcuts">Shortcuts</button>
             </div>
           </section>
           <div class="screen">
@@ -87,6 +89,19 @@
       <h2 id="gallery-heading">Builds gallery</h2>
       <div>
         <ul id="gallery-list"></ul>
+        <button type="button" data-close>Close</button>
+      </div>
+    </dialog>
+    <dialog id="shortcuts-dialog" class="panel" aria-labelledby="shortcuts-heading">
+      <h2 id="shortcuts-heading">Keyboard shortcuts</h2>
+      <div>
+        <table>
+          <tr><td><kbd>Space</kbd></td><td>Pause / resume</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>Z</kbd></td><td>Undo</td></tr>
+          <tr><td><kbd>E</kbd></td><td>Erase</td></tr>
+          <tr><td><kbd>1</kbd> – <kbd>9</kbd></td><td>Pick an element, in list order</td></tr>
+          <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Smaller / bigger brush</td></tr>
+        </table>
         <button type="button" data-close>Close</button>
       </div>
     </dialog>

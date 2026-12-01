@@ -58,3 +58,11 @@ export function paintAt(world, cx, cy, material, size, shape = 'circle') {
 export function paintLine(world, [x0, y0], [x1, y1], material, size, shape = 'circle') {
   for (const [x, y] of lineCells(x0, y0, x1, y1)) paintAt(world, x, y, material, size, shape);
 }
+
+/** The edge cells of a stamp (an uncovered side), drawn as the brush outline under the cursor. */
+export function brushOutline(size, shape = 'circle') {
+  const offsets = brushOffsets(size, shape);
+  const covered = new Set(offsets.map(([dx, dy]) => `${dx},${dy}`));
+  const open = (dx, dy) => !covered.has(`${dx},${dy}`);
+  return offsets.filter(([dx, dy]) => open(dx + 1, dy) || open(dx - 1, dy) || open(dx, dy + 1) || open(dx, dy - 1));
+}

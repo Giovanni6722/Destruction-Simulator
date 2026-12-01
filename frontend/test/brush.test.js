@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { World } from '../../simulation/src/World.js';
 import { createPixel } from '../../simulation/src/materials/index.js';
-import { ERASE, brushOffsets, lineCells, paintAt, paintLine } from '../src/brush.js';
+import { ERASE, brushOffsets, brushOutline, lineCells, paintAt, paintLine } from '../src/brush.js';
 
 const newWorld = () => new World(10, 10, { seed: 1 });
 const count = (world) => world.grid.cells.filter(Boolean).length;
@@ -76,4 +76,11 @@ test('paintLine fills the whole line, and painted sand falls without losing any'
   for (let i = 0; i < 30; i++) world.step();
   assert.equal(count(world), 16);
   assert.equal(world.get(4, 0), null);
+});
+
+test('the brush outline is the edge of the stamp, without its middle', () => {
+  assert.deepEqual(brushOutline(1), [[0, 0]]);
+  const outline = brushOutline(2, 'square'); // a 3x3 square: its 8 edge cells
+  assert.equal(outline.length, 8);
+  assert.ok(!outline.some(([dx, dy]) => dx === 0 && dy === 0));
 });
