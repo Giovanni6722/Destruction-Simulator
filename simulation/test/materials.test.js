@@ -96,6 +96,15 @@ test('plant consumes the water that causes it to grow', () => {
   assert.equal(new Plant().flammable, true);
 });
 
+test('plant is solid, so sand rests on it instead of sinking through', () => {
+  const world = worldFromRows(['.s.', 'ppp', '###']);
+  world.set(1, 1, createPixel('plant', { growthDirection: [0, -1] }));
+  stepN(world, 5);
+  assert.equal(new Plant().isStatic, true);
+  assert.equal(world.get(1, 1)?.type, 'plant');
+  assert.equal(world.get(1, 0)?.type, 'sand');
+});
+
 test('steam rises', () => {
   const world = worldFromRows(['...', '.v.', '...']);
   world.step();
