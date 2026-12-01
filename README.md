@@ -262,7 +262,7 @@ All four must pass before you open a pull request. The pipeline's Test stage run
 python manage.py check        # Django system checks
 python manage.py test         # backend: 95 tests
 cd simulation && npm test     # engine: 83 tests
-cd frontend && npm test       # frontend: 29 tests
+cd frontend && npm test       # frontend: 35 tests
 ```
 
 ### Tests, the database and the LLM

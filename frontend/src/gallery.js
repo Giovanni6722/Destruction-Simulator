@@ -39,6 +39,7 @@ export function setupGallery(world, width, height, createPixel) {
   $('post-build').onclick = async () => {
     message('');
     $('post-form').reset();
+    $('post-submit').disabled = false;
     showLogin(!(await loggedIn()));
     postDialog.showModal();
   };
@@ -64,9 +65,10 @@ export function setupGallery(world, width, height, createPixel) {
       });
       const [text, kind] = VERDICTS[creation.moderation_status] ?? VERDICTS.pending;
       message(text, kind);
+      // The build is saved whatever the verdict, so Post stays off until the dialog is reopened;
+      // clicking it again would save a second copy.
     } catch (error) {
       message(error.message, 'bad');
-    } finally {
       submit.disabled = false;
     }
   };
