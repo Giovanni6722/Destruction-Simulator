@@ -10,8 +10,10 @@ from database.creation_schema import MODERATION_REASON_MAX_LENGTH
 from . import mongo
 from .render import render_png
 
-PROMPT_PATH = settings.BASE_DIR / "prompts" / "moderation_v1.txt"
+PROMPT_PATH = settings.BASE_DIR / "prompts" / "moderation_v2.txt"
 SYSTEM_PROMPT = PROMPT_PATH.read_text(encoding="utf-8").strip()
+if not SYSTEM_PROMPT:
+    raise RuntimeError(f"Moderation prompt {PROMPT_PATH} is empty.")
 
 
 class ModerationError(Exception):

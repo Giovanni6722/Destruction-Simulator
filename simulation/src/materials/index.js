@@ -1,5 +1,4 @@
 import { Solid, Powder, Liquid, Gas, Fire as FireCategory } from './categories.js';
-import { Pixel } from '../Pixel.js';
 
 export class Stone extends Solid {
   static type = 'stone';
@@ -220,7 +219,7 @@ export class Water extends Liquid {
   static density = 1;
 }
 
-export class Plant extends Pixel {
+export class Plant extends Solid {
   static type = 'plant';
   static symbol = 'p';
   static color = '#22c55e';
