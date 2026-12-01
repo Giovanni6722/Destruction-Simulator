@@ -26,8 +26,8 @@ function message(text, kind = '') {
 }
 
 const VERDICTS = {
-  approved: ['Approved! Your build is now in the gallery.', 'ok'],
-  rejected: ['Rejected by moderation.', 'bad'],
+  approved: ['Approved by moderator', 'ok'],
+  rejected: ['Denied by moderator', 'bad'],
   pending: ['Saved, but moderation could not decide yet. It stays pending.', 'wait'],
 };
 
@@ -63,7 +63,7 @@ export function setupGallery(world, width, height, createPixel) {
         simulation_data: { version: 1, width, height, cells },
       });
       const [text, kind] = VERDICTS[creation.moderation_status] ?? VERDICTS.pending;
-      message(creation.moderation_reason ? `${text} Reason: ${creation.moderation_reason}` : text, kind);
+      message(text, kind);
     } catch (error) {
       message(error.message, 'bad');
     } finally {
@@ -101,7 +101,9 @@ function buildCard(creation, world, width, createPixel, dialog) {
   if (creation.moderation_status !== 'approved') {
     const status = document.createElement('p');
     status.className = `message ${VERDICTS[creation.moderation_status]?.[1] ?? 'wait'}`;
-    status.textContent = `Your build: ${creation.moderation_status}${creation.moderation_reason ? ` (${creation.moderation_reason})` : ''}`;
+    status.textContent = creation.moderation_status === 'rejected'
+      ? VERDICTS.rejected[0]
+      : `Your build: ${creation.moderation_status}`;
     card.append(status);
   }
   const load = document.createElement('button');

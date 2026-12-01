@@ -107,6 +107,23 @@ class CreationsAPITests(SimpleTestCase):
 
     @override_settings(LLM_API_KEY="test-key")
     @patch("creations.moderation._call_llm")
+    def test_rejected_creation_hides_moderation_reason(self, llm):
+        llm.return_value = json.dumps({"verdict": "rejected", "reason": "Contains a threat."})
+        self.login()
+
+        response = self.post_json(
+            "/api/creations/create/",
+            {"title": "Rejected Creation", "simulation_data": self.scene("sand")},
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["moderation_status"], "rejected")
+        self.assertNotIn("moderation_reason", response.json())
+        mine = self.client.get("/api/creations/mine/").json()["creations"]
+        self.assertTrue(all("moderation_reason" not in c for c in mine))
+
+    @override_settings(LLM_API_KEY="test-key")
+    @patch("creations.moderation._call_llm")
     def test_create_creation_stays_pending_when_llm_times_out(self, llm):
         llm.side_effect = TimeoutError
         self.login()
@@ -118,7 +135,7 @@ class CreationsAPITests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["moderation_status"], "pending")
-        self.assertEqual(response.json()["moderation_reason"], "")
+        self.assertNotIn("moderation_reason", response.json())
         gallery = self.client.get("/api/creations/").json()["creations"]
         self.assertEqual(gallery, [])
 
