@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { World } from '../../simulation/src/World.js';
 import { createPixel } from '../../simulation/src/materials/index.js';
-import { ERASE, brushOffsets, lineCells, paintAt, paintLine } from '../src/brush.js';
+import { ERASE, brushOffsets, brushOutline, lineCells, paintAt, paintLine } from '../src/brush.js';
 
 const newWorld = () => new World(10, 10, { seed: 1 });
 const count = (world) => world.grid.cells.filter(Boolean).length;
@@ -24,6 +24,24 @@ test('all brush shapes have distinct footprints and size 1 remains one cell', ()
   for (const shape of shapes) assert.deepEqual(brushOffsets(1, shape), [[0, 0]]);
   const footprints = shapes.map((shape) => JSON.stringify(brushOffsets(4, shape)));
   assert.equal(new Set(footprints).size, shapes.length);
+});
+
+test('the hand-drawn star and trapezoid are mirror images, cover the cursor and grow with size', () => {
+  for (const shape of ['star', 'trapezoid']) {
+    let previous = 1;
+    for (const size of [2, 3, 4, 5]) {
+      const offsets = brushOffsets(size, shape);
+      const keys = new Set(offsets.map(([dx, dy]) => `${dx},${dy}`));
+      assert.ok(offsets.every(([dx, dy]) => keys.has(`${-dx},${dy}`)), `${shape} ${size} is lopsided`);
+      assert.ok(keys.has('0,0'), `${shape} ${size} misses the cursor cell`);
+      assert.ok(offsets.length > previous, `${shape} ${size} is not bigger than the size below`);
+      previous = offsets.length;
+    }
+  }
+  // The star points straight up: its top row is one cell in the middle column.
+  const star = brushOffsets(5, 'star');
+  const top = Math.min(...star.map(([, dy]) => dy));
+  assert.deepEqual(star.filter(([, dy]) => dy === top), [[0, top]]);
 });
 
 test('selected shape is used for painting and erasing', () => {
@@ -76,4 +94,11 @@ test('paintLine fills the whole line, and painted sand falls without losing any'
   for (let i = 0; i < 30; i++) world.step();
   assert.equal(count(world), 16);
   assert.equal(world.get(4, 0), null);
+});
+
+test('the brush outline is the edge of the stamp, without its middle', () => {
+  assert.deepEqual(brushOutline(1), [[0, 0]]);
+  const outline = brushOutline(2, 'square'); // a 3x3 square: its 8 edge cells
+  assert.equal(outline.length, 8);
+  assert.ok(!outline.some(([dx, dy]) => dx === 0 && dy === 0));
 });

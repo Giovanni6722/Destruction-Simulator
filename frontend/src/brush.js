@@ -3,27 +3,79 @@ import { createPixel } from '../../simulation/src/materials/index.js';
 /** Pseudo-material that clears cells instead of placing a pixel. */
 export const ERASE = 'erase';
 
+// The star and trapezoid are drawn by hand for brush sizes 2 to 5 ('#' is a painted cell): this few
+// cells is too coarse for a formula, which gives lopsided, ragged stamps. Each stamp is centered on the cursor.
+const STAMPS = {
+  star: [
+    ['.#.',
+     '###',
+     '#.#'],
+    ['..#..',
+     '..#..',
+     '#####',
+     '.###.',
+     '.#.#.'],
+    ['...#...',
+     '...#...',
+     '..###..',
+     '#######',
+     '.#####.',
+     '.##.##.',
+     '.#...#.'],
+    ['....#....',
+     '....#....',
+     '...###...',
+     '#########',
+     '.#######.',
+     '..#####..',
+     '..##.##..',
+     '.##...##.',
+     '.#.....#.'],
+  ],
+  trapezoid: [
+    ['.#.',
+     '###'],
+    ['.###.',
+     '.###.',
+     '#####',
+     '#####'],
+    ['..###..',
+     '..###..',
+     '.#####.',
+     '.#####.',
+     '#######',
+     '#######'],
+    ['..#####..',
+     '..#####..',
+     '.#######.',
+     '.#######.',
+     '#########',
+     '#########'],
+  ],
+};
+
+function stampOffsets(rows) {
+  const offsets = [];
+  rows.forEach((row, y) => [...row].forEach((cell, x) => {
+    if (cell === '#') offsets.push([x - Math.floor(row.length / 2), y - Math.floor(rows.length / 2)]);
+  }));
+  return offsets;
+}
+
 /** Cell offsets covered by a brush stamp. Size 1 is one cell; each size adds a ring. */
 export function brushOffsets(size, shape = 'circle') {
+  if (STAMPS[shape] && size > 1) return stampOffsets(STAMPS[shape][Math.min(size, 5) - 2]);
   const radius = size - 1;
   const offsets = [];
   for (let dy = 0 - radius; dy <= radius; dy++) {
     for (let dx = 0 - radius; dx <= radius; dx++) {
       const inside = shape === 'square' ? true
         : shape === 'rectangle' ? Math.abs(dy) <= Math.max(1, Math.ceil(radius / 2))
-          : shape === 'trapezoid' ? Math.abs(dx) <= Math.max(1, Math.floor(radius * (dy + radius + 1) / (2 * radius + 1)))
-            : shape === 'star' ? inStar(dx, dy, radius)
-              : dx * dx + dy * dy <= radius * radius + 0.5;
+          : dx * dx + dy * dy <= radius * radius + 0.5;
       if (inside) offsets.push([dx, dy]);
     }
   }
   return offsets;
-}
-
-function inStar(x, y, radius) {
-  if (!radius) return true;
-  const angle = Math.atan2(y, x);
-  return Math.hypot(x, y) <= radius * (0.65 + 0.35 * Math.cos(5 * angle));
 }
 
 /** Every cell on the straight line between two cells, ends included (Bresenham). */
@@ -57,4 +109,12 @@ export function paintAt(world, cx, cy, material, size, shape = 'circle') {
 /** Stamps along the line between two cells so fast drags leave no gaps. */
 export function paintLine(world, [x0, y0], [x1, y1], material, size, shape = 'circle') {
   for (const [x, y] of lineCells(x0, y0, x1, y1)) paintAt(world, x, y, material, size, shape);
+}
+
+/** The edge cells of a stamp (an uncovered side), drawn as the brush outline under the cursor. */
+export function brushOutline(size, shape = 'circle') {
+  const offsets = brushOffsets(size, shape);
+  const covered = new Set(offsets.map(([dx, dy]) => `${dx},${dy}`));
+  const open = (dx, dy) => !covered.has(`${dx},${dy}`);
+  return offsets.filter(([dx, dy]) => open(dx + 1, dy) || open(dx - 1, dy) || open(dx, dy + 1) || open(dx, dy - 1));
 }
