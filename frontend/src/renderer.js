@@ -6,6 +6,10 @@ const mix = (a, b, t) => a.map((value, i) => Math.round(value + (b[i] - value) *
 const FLAME = ['#ffe34d', '#ffb627', '#ff7a1a', '#ec3d17', '#a81b0e'].map(rgb);
 const EMBER = rgb('#ff7a1a'); // the glow fire casts on the empty cells around it
 const GLOW_RADIUS = 2;
+const HEAT_HAZE = rgb('#d9461c'); // hot air (near fire, hot metal or molten glass, or inside an oven) glows faintly
+const HAZE_MIN = 30; // air cooler than this isn't tinted
+const HAZE_FULL = 350; // air this hot gets the full tint
+const HAZE_STRENGTH = 0.22;
 // Vine shades: a dark outline, the twisted strands (groove, body, highlight) and leaves.
 const VINE = {
   outline: rgb('#123f1f'),
@@ -30,6 +34,19 @@ const SAND = {
   rippleEdge: rgb('#eeb679'),
   wet: rgb('#c98f55'),
 };
+
+// Cold glass is clear: mostly the background showing through, tinted pale blue, with diagonal glints.
+const GLASS_TINT = rgb('#cfeaf2');
+const GLASS_CLARITY = 0.28; // how much tint covers the background (0 = invisible, 1 = opaque)
+const GLASS_GLINT = 0.62;
+
+/** Clear glass: the background tinted pale blue, brighter along its edges and on a few diagonal glints. */
+export function glassColor(world, x, y) {
+  const edge = [[0, -1], [1, 0], [0, 1], [-1, 0]].some(([dx, dy]) => typeAt(world, x + dx, y + dy) !== 'glass');
+  const glint = (x + y) % 9 === 0 || (x + y) % 9 === 1;
+  const amount = glint ? GLASS_GLINT : edge ? GLASS_CLARITY + 0.14 : GLASS_CLARITY;
+  return mix(rgb(BACKGROUND), GLASS_TINT, amount);
+}
 
 /** A repeatable random number in [0, 1) for a pair of integers (and a salt for separate streams). */
 function hash(a, b, salt) {
@@ -209,10 +226,15 @@ export function createRenderer(ctx, width, height, random = Math.random) {
         color = waterColor(world, x, y, frame);
       } else if (pixel?.type === 'plant') {
         color = vineColor(world, x, y, seedOf(pixel));
+      } else if (pixel?.type === 'glass' && !pixel.isMolten) {
+        color = glassColor(world, x, y);
       } else if (pixel) {
         color = colorOf(pixel);
-      } else if (glow[i] > 0) {
-        color = mix(background, EMBER, glow[i] * pulse);
+      } else {
+        const temperature = world.heat?.values[i] ?? 0;
+        const haze = temperature > HAZE_MIN ? Math.min(1, (temperature - HAZE_MIN) / (HAZE_FULL - HAZE_MIN)) * HAZE_STRENGTH : 0;
+        if (haze > 0) color = mix(background, HEAT_HAZE, haze);
+        if (glow[i] > 0) color = mix(color, EMBER, glow[i] * pulse);
       }
       image.data.set([color[0], color[1], color[2], 255], i * 4);
     });

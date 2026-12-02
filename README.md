@@ -60,6 +60,7 @@ Our code is split by domain, so each part owns its logic and tests together.
 - **`Pixel`** is the base class for anything on the grid. Material-wide properties (type, color, density, flammability) are static fields. Per-particle state, such as a fire's remaining lifetime or a metal pixel's heat, lives on the instance.
 - **Categories** in `materials/categories.js` hold shared behaviors that materials inherit. `Solid` never moves, `Powder` falls and piles, `Liquid` falls and levels, `Gas` rises and dissipates, and `Fire` is a gas with burn rules. We can add more categories as needed.
 - **`World.step()`** advances one tick. Heavier pixels sink through lighter ones, and rising pixels pass through heavier ones.
+- **`Heat.js`** keeps a temperature for every cell, including empty air. Fire and hot metal are heat sources, heat flows between neighbors according to each material's `conductivity` and `heatCapacity`, and a temperature moves with its pixel. Air open to the sky (connected to the top row without crossing a solid) loses heat fast, while sealed spaces keep it, so a closed metal box works as an oven.
 - **`random.js`** is a seeded random number generator. It lets materials like fire and gas behave a little randomly while keeping every engine test run reproducible.
 
 The frontend runs 60 ticks per second at 1× speed (¼×, 2× and 4× also available) and never more than 16 ticks in one frame.
@@ -70,8 +71,9 @@ The frontend runs 60 ticks per second at 1× speed (¼×, 2× and 4× also avail
 | Wood | Solid | Flammable. Burns slowly. |
 | Metal | Solid | Heats when next to fire, and heat spreads through connected metal. Cools from the outside in. When hot it boils touching water into steam, and at full heat it ignites flammable neighbors. Water cools it, and long contact rusts it. |
 | Plant | Solid | Grows by absorbing water it touches. Burns fast. |
-| Sand | Powder | Falls and piles. Sinks through liquids. |
-| Water | Liquid | Falls and levels out. Turns fire into steam. |
+| Sand | Powder | Falls and piles. Sinks through liquids. Melts into molten glass when held against fire or hot metal, or left in a hot oven. |
+| Glass | Solid | Clear solid when cold. When hot it's molten: it falls normally but spreads slowly and thickly, levels out or fills its mold, then sets solid as it cools. Reheating softens it again. |
+| Water | Liquid | Falls and levels out. Turns fire into steam. Boils into steam when the heat around it gets high enough. |
 | Oil | Liquid | Floats on water. Catches fire after a short contact delay. |
 | Steam | Gas | Rises and dissipates. Can rise through water and sand. |
 | Fire | Gas | Rises and burns out. Ignites flammable materials. |

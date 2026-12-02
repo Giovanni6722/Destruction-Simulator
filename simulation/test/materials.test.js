@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MATERIALS, createPixel, Fire, Metal, Oil, Plant, Sand, Stone, Steam, Water, Wood } from '../src/materials/index.js';
+import { MATERIALS, createPixel, Fire, Glass, Metal, Oil, Plant, Sand, Stone, Steam, Water, Wood } from '../src/materials/index.js';
 import { createRandom } from '../src/random.js';
 import { worldFromRows, rowsFromWorld, stepN } from './helpers.js';
 
@@ -429,6 +429,206 @@ test('rusted metal can still be heated by fire and adjacent metal', () => {
   }
   assert.equal(rusted.heatLevel, Metal.maxHeatLevel);
   assert.equal(rusted.color, '#ff1a1a');
+});
+
+// --- Glass ---
+
+/** Steps the world while keeping a fire burning at each given cell. */
+function stepWithFire(world, n, cells) {
+  for (let i = 0; i < n; i++) {
+    for (const [x, y] of cells) if (world.get(x, y)?.type !== 'fire') world.set(x, y, new Fire());
+    world.step();
+  }
+}
+
+test('sand held against fire melts into molten glass', () => {
+  const world = worldFromRows(['.', 's', '#']);
+  stepWithFire(world, Sand.meltTicks - 1, [[0, 0]]);
+  assert.equal(world.get(0, 1).type, 'sand');
+  stepWithFire(world, 1, [[0, 0]]);
+  const glass = world.get(0, 1);
+  assert.ok(glass instanceof Glass);
+  assert.ok(glass.isMolten);
+});
+
+test('fully heated metal also melts sand into glass', () => {
+  const world = worldFromRows(['s', 'm', '#']);
+  for (let i = 0; i < Sand.meltTicks; i++) {
+    world.get(0, 1).heatLevel = Metal.maxHeatLevel;
+    world.step();
+  }
+  assert.equal(world.get(0, 0).type, 'glass');
+});
+
+test('cold glass is a solid that does not fall', () => {
+  const world = worldFromRows(['g', '.', '.']);
+  stepN(world, 20);
+  assert.deepEqual(rowsFromWorld(world), ['g', '.', '.']);
+  assert.equal(createPixel('glass').isMolten, false);
+});
+
+test('unsupported molten glass falls at full speed instead of cooling in midair', () => {
+  const world = worldFromRows(Array(11).fill('.'));
+  const glass = new Glass(Glass.maxTemperature);
+  world.set(0, 0, glass);
+  stepN(world, 10);
+  assert.equal(world.get(0, 10), glass);
+  assert.ok(glass.isMolten);
+});
+
+test('molten glass spreads much more slowly than water', () => {
+  /** Height of the pile 10 ticks after pouring a 5-tall column onto a floor. */
+  const heightAfterPouring = (makePixel) => {
+    const world = worldFromRows([...Array(5).fill('...............'), '###############']);
+    for (let y = 0; y < 5; y++) world.set(7, y, makePixel());
+    stepN(world, 10);
+    return rowsFromWorld(world).slice(0, 5).filter((row) => row !== '...............').length;
+  };
+  assert.equal(heightAfterPouring(() => new Water()), 1);
+  assert.ok(heightAfterPouring(() => new Glass(Glass.maxTemperature)) > 1);
+});
+
+/** Steps until every glass cell is solid, or gives up after `limit` ticks. Returns the ticks taken. */
+function stepUntilSet(world, limit) {
+  for (let ticks = 0; ticks < limit; ticks++) {
+    if (!world.grid.cells.some((pixel) => pixel?.type === 'glass' && pixel.isMolten)) return ticks;
+    world.step();
+  }
+  return limit;
+}
+
+test('molten glass levels out in a mold and then sets as a clear solid', () => {
+  const world = worldFromRows(['#.....#', '#.....#', '#.....#', '#######']);
+  for (let y = 0; y < 3; y++) world.set(3, y, new Glass(Glass.maxTemperature));
+  assert.ok(stepUntilSet(world, 2000) < 2000);
+  const rows = rowsFromWorld(world);
+  // The 3-tall column has spread into a single layer along the floor of the mold...
+  assert.deepEqual(rows.slice(0, 2), ['#.....#', '#.....#']);
+  assert.equal([...rows[2]].filter((ch) => ch === 'g').length, 3);
+
+  // ...and cooled into solid glass that no longer moves.
+  stepN(world, 50);
+  assert.deepEqual(rowsFromWorld(world), rows);
+});
+
+test('molten glass stays workable for a while before it sets', () => {
+  const world = worldFromRows(['.........', '.........', '.........', '.........', '#########']);
+  for (let x = 3; x < 6; x++) for (let y = 1; y < 4; y++) world.set(x, y, new Glass(Glass.maxTemperature));
+  assert.ok(stepUntilSet(world, 2000) > 100);
+});
+
+test('cooled glass softens again when reheated and sags', () => {
+  const world = worldFromRows(['.', 'g', '.', '.', '#']);
+  const glass = world.get(0, 1);
+  let ticks = 0;
+  while (!glass.isMolten && ticks < 500) { stepWithFire(world, 1, [[0, 0]]); ticks++; }
+  assert.ok(ticks > 1 && ticks < 500, `took ${ticks} ticks`);
+  stepWithFire(world, 5, [[0, 0]]);
+  assert.equal(world.get(0, 3), glass);
+});
+
+test('heat spreads through a glass block so every layer melts, not just the one touching the heat', () => {
+  // A 4x4 block of cold glass in an open-topped metal cup kept at full heat.
+  const world = worldFromRows([
+    '..........',
+    '.m......m.',
+    '.m.gggg.m.',
+    '.m.gggg.m.',
+    '.m.gggg.m.',
+    '.m.gggg.m.',
+    '.mmmmmmmm.',
+  ]);
+  const glass = world.grid.cells.filter((pixel) => pixel?.type === 'glass');
+  for (let i = 0; i < 400; i++) {
+    for (const pixel of world.grid.cells) if (pixel?.type === 'metal') pixel.heatLevel = Metal.maxHeatLevel;
+    world.step();
+  }
+  assert.ok(glass.every((pixel) => pixel.isMolten));
+});
+
+/** A metal box (with or without a lid) whose walls are kept at full heat. Returns the world and its center. */
+function heatedMetalBox(lid, ticks) {
+  const rows = ['............'];
+  rows.push(lid ? '.mmmmmmmmmm.' : '.m........m.');
+  for (let i = 0; i < 7; i++) rows.push('.m........m.');
+  rows.push('.mmmmmmmmmm.', '............');
+  const world = worldFromRows(rows);
+  for (let i = 0; i < ticks; i++) {
+    for (const pixel of world.grid.cells) if (pixel?.type === 'metal') pixel.heatLevel = Metal.maxHeatLevel;
+    world.step();
+  }
+  return { world, center: [6, 5] };
+}
+
+test('a sealed hot metal container heats the air inside like an oven', () => {
+  const sealed = heatedMetalBox(true, 300);
+  const open = heatedMetalBox(false, 300);
+  const sealedHeat = sealed.world.heat.get(...sealed.center);
+  const openHeat = open.world.heat.get(...open.center);
+  assert.ok(sealedHeat > Sand.meltTemperature, `sealed ${sealedHeat}`);
+  assert.ok(openHeat < sealedHeat / 3, `open ${openHeat}, sealed ${sealedHeat}`);
+  assert.ok(sealed.world.heat.isOpen(0, 0));
+  assert.ok(!sealed.world.heat.isOpen(...sealed.center));
+});
+
+test('air near fire is warm, and the warmth fades with distance', () => {
+  // Fire rises, so measure below a fire kept burning near the top.
+  const world = worldFromRows(Array(12).fill('.........'));
+  stepWithFire(world, 100, [[4, 0]]);
+  const near = world.heat.get(4, 2);
+  const far = world.heat.get(4, 7);
+  assert.ok(near > 50, `near ${near}`);
+  assert.ok(far < near / 2, `near ${near}, far ${far}`);
+});
+
+test('sand inside a hot oven melts into glass without touching fire', () => {
+  const rows = ['............', '.mmmmmmmmmm.'];
+  for (let i = 0; i < 6; i++) rows.push('.m........m.');
+  rows.push('.m...ss...m.', '.mmmmmmmmmm.');
+  const world = worldFromRows(rows);
+  for (let i = 0; i < 400; i++) {
+    for (const pixel of world.grid.cells) if (pixel?.type === 'metal') pixel.heatLevel = Metal.maxHeatLevel;
+    world.step();
+  }
+  const counts = world.grid.countByType();
+  assert.equal(counts.sand, undefined);
+  assert.equal(counts.glass, 2);
+});
+
+test('particles carry their temperature with them when they move', () => {
+  const world = worldFromRows(['s', '.', '.', '#']);
+  world.heat.set(0, 0, 90);
+  world.step();
+  assert.ok(world.heat.get(0, 1) > 50);
+  assert.ok(world.heat.get(0, 0) < 50);
+});
+
+test('water quenches molten glass faster than air', () => {
+  const inAir = new Glass(Glass.maxTemperature);
+  const quenched = new Glass(Glass.maxTemperature);
+  const airWorld = worldFromRows(['#.#', '###']);
+  airWorld.set(1, 0, inAir);
+  const waterWorld = worldFromRows(['www', 'w.w', 'www', '###']);
+  waterWorld.set(1, 1, quenched);
+  stepN(airWorld, 60);
+  stepN(waterWorld, 60);
+  assert.ok(quenched.temperature < inAir.temperature * 0.75, `water ${quenched.temperature}, air ${inAir.temperature}`);
+});
+
+test('hot water boils into steam', () => {
+  const world = worldFromRows(['w']);
+  let boiled = false;
+  for (let i = 0; i < 200 && !boiled; i++) {
+    world.heat.set(0, 0, Water.boilTemperature + 50);
+    world.step();
+    boiled = world.get(0, 0)?.type === 'steam';
+  }
+  assert.ok(boiled);
+});
+
+test('glass temperature must be a non-negative number', () => {
+  assert.throws(() => new Glass(-1), RangeError);
+  assert.throws(() => new Glass(NaN), RangeError);
 });
 
 test('fire lifetime is half its previous 100-tick duration', () => {

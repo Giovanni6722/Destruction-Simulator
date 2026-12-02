@@ -1,5 +1,6 @@
 import { Grid } from './Grid.js';
 import { createRandom } from './random.js';
+import { HeatField } from './Heat.js';
 
 export class World {
   constructor(width, height, { seed = Date.now() } = {}) {
@@ -7,6 +8,7 @@ export class World {
     this.tick = 0;
     this.random = createRandom(seed);
     this.plantComponents = new Map();
+    this.heat = new HeatField(width, height);
     // Set by tryMove when it displaces a pixel that hasn't updated this tick.
     this.displacedPending = false;
   }
@@ -86,6 +88,7 @@ export class World {
         metalQueue.push([neighborX, neighborY, distance + 1]);
       }
     }
+    this.heat.step(this.grid);
     do {
       this.displacedPending = false;
       this.scan();
@@ -124,6 +127,7 @@ export class World {
     if (!pixel.canDisplace(other, ty < y)) return false;
     if (other && other.lastUpdatedTick !== this.tick) this.displacedPending = true;
     this.grid.swap(x, y, tx, ty);
+    this.heat.swap(x, y, tx, ty); // a pixel carries its temperature with it
     return true;
   }
 }

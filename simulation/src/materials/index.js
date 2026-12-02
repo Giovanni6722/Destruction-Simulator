@@ -5,6 +5,8 @@ export class Stone extends Solid {
   static symbol = '#';
   static color = '#7a7a7a';
   static density = 100;
+  static conductivity = 0.03;
+  static heatCapacity = 5;
 }
 
 export class Wood extends Solid {
@@ -12,6 +14,8 @@ export class Wood extends Solid {
   static symbol = 'd';
   static color = '#8b5a2b';
   static density = 100;
+  static conductivity = 0.03;
+  static heatCapacity = 4;
   static flammable = true;
   static ignitionDelay = 8;
   static ignitionMode = 'focused';
@@ -33,6 +37,8 @@ export class Metal extends Solid {
   static symbol = 'm';
   static color = '#a3a3a3';
   static density = 100;
+  static conductivity = 0.2;
+  static heatCapacity = 2;
   static maxHeatLevel = 3;
   static rustThreshold = 60;
   static directHeatTicks = 4;
@@ -205,11 +211,108 @@ export class Metal extends Solid {
   }
 }
 
+/** Fire and fully heated metal touching a cell; each one adds to sand's melting. */
+function heatSourcesAround(x, y, world) {
+  let sources = 0;
+  for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+    const neighbor = world.get(x + dx, y + dy);
+    if (neighbor?.type === 'fire' || (neighbor?.type === 'metal' && neighbor.isHot)) sources++;
+  }
+  return sources;
+}
+
 export class Sand extends Powder {
   static type = 'sand';
   static symbol = 's';
   static color = '#e2c275';
   static density = 3;
+  static conductivity = 0.08;
+  static heatCapacity = 3;
+  /** Ticks of heat (each touching fire or hot metal, plus each tick hotter than meltTemperature) to melt. */
+  static meltTicks = 20;
+  /** Sand this hot (in an oven, or soaked in heat) melts even without touching fire. */
+  static meltTemperature = 200;
+
+  constructor() {
+    super();
+    // Like oil's ignition progress, gaps in heat contact don't erase it.
+    this.meltProgress = 0;
+  }
+
+  update(x, y, world) {
+    this.meltProgress += heatSourcesAround(x, y, world);
+    if (world.heat.get(x, y) >= Sand.meltTemperature) this.meltProgress++;
+    if (this.meltProgress >= Sand.meltTicks) {
+      world.set(x, y, new Glass(Glass.maxTemperature));
+      return;
+    }
+    super.update(x, y, world);
+  }
+}
+
+/**
+ * Clear solid when cold. While its temperature is at or above meltPoint it is molten: with nothing under
+ * it, it falls like anything else, but it spreads like a thick, slow liquid (only on some ticks), so it
+ * gradually levels out or fills whatever shape holds it, then sets as a solid in that shape once it cools.
+ *
+ * Its temperature comes from the world's heat field (Heat.js): fire, hot metal and hot air warm it, heat
+ * spreads through connected glass, and it cools by losing heat to whatever surrounds it.
+ */
+export class Glass extends Solid {
+  static type = 'glass';
+  static symbol = 'g';
+  static color = '#cfeaf2';
+  static density = 4;
+  static colorVariationChance = 0;
+  static conductivity = 1.5;
+  static heatCapacity = 16;
+  /** Temperature of glass fresh from melted sand, and the hottest glass gets. */
+  static maxTemperature = 350;
+  /** Molten at or above this temperature, solid below it. */
+  static meltPoint = 100;
+  /** Chance per tick that molten glass spreads, from just molten to fully hot. Water spreads every tick. */
+  static minFlowChance = 0.03;
+  static maxFlowChance = 0.1;
+  /** Chance a molten glass cell that can't fall diagonally spreads sideways that tick; lower = thicker. */
+  static spreadChance = 0.5;
+
+  constructor(temperature = 0) {
+    super();
+    if (!Number.isFinite(temperature) || temperature < 0) {
+      throw new RangeError('Glass temperature must be a non-negative number');
+    }
+    this.temperature = this.clampTemperature(temperature);
+  }
+
+  clampTemperature(temperature) { return Math.min(temperature, Glass.maxTemperature); }
+
+  get isMolten() { return this.temperature >= Glass.meltPoint; }
+  // Cold glass is a solid that nothing can move; molten glass can flow and be pushed.
+  get isStatic() { return !this.isMolten; }
+
+  get color() {
+    if (!this.isMolten) return this._color;
+    const heat = (this.temperature - Glass.meltPoint) / (Glass.maxTemperature - Glass.meltPoint);
+    if (heat > 0.66) return '#ffd27a';
+    if (heat > 0.33) return '#ffa04d';
+    return '#e2703a';
+  }
+
+  update(x, y, world) {
+    if (!this.isMolten) return;
+    // Unsupported molten glass falls at full speed instead of hanging in the air.
+    if (world.tryMove(x, y, x, y + 1)) return;
+
+    const heat = (this.temperature - Glass.meltPoint) / (Glass.maxTemperature - Glass.meltPoint);
+    const flowChance = Glass.minFlowChance + (Glass.maxFlowChance - Glass.minFlowChance) * heat;
+    if (world.random() >= flowChance) return;
+    const dir = world.random() < 0.5 ? -1 : 1;
+    if (world.tryMove(x, y, x + dir, y + 1)) return;
+    if (world.tryMove(x, y, x - dir, y + 1)) return;
+    if (world.random() >= Glass.spreadChance) return;
+    if (world.tryMove(x, y, x + dir, y)) return;
+    world.tryMove(x, y, x - dir, y);
+  }
 }
 
 export class Water extends Liquid {
@@ -217,6 +320,22 @@ export class Water extends Liquid {
   static symbol = 'w';
   static color = '#3b82f6';
   static density = 1;
+  static conductivity = 0.12;
+  static heatCapacity = 2;
+  /** Water this hot can boil into steam (in an oven, or against molten glass). */
+  static boilTemperature = 100;
+  static boilChance = 0.05;
+  /** Heat used up turning one water cell into steam. */
+  static boilHeat = 120;
+
+  update(x, y, world) {
+    if (world.heat.get(x, y) >= Water.boilTemperature && world.random() < Water.boilChance) {
+      world.heat.add(x, y, -Water.boilHeat);
+      world.set(x, y, new Steam());
+      return;
+    }
+    super.update(x, y, world);
+  }
 }
 
 export class Plant extends Solid {
@@ -224,6 +343,8 @@ export class Plant extends Solid {
   static symbol = 'p';
   static color = '#22c55e';
   static density = 2;
+  static conductivity = 0.05;
+  static heatCapacity = 3;
   static flammable = true;
   static ignitionDelay = 2;
   static ignitionMode = 'focused';
@@ -350,6 +471,8 @@ export class Steam extends Gas {
   static symbol = 'v';
   static color = '#cbd5e1';
   static density = 0;
+  static conductivity = 0.2;
+  static heatCapacity = 1;
   static lifetime = 100;
 }
 
@@ -358,6 +481,8 @@ export class Fire extends FireCategory {
   static symbol = 'f';
   static color = '#f97316';
   static density = 0;
+  static conductivity = 0.2;
+  static heatCapacity = 1;
   static lifetime = 50;
 
   constructor(lifetime, source = null) {
@@ -464,6 +589,7 @@ export const MATERIALS = {
   wood: Wood,
   metal: Metal,
   sand: Sand,
+  glass: Glass,
   water: Water,
   plant: Plant,
   oil: Oil,
