@@ -262,15 +262,24 @@ export class Snow extends Powder {
   static meltTemperature = 40;
   /** Heat used up melting one snow cell, so snow cools what it lands on. */
   static meltHeat = 30;
+  /** Ticks of heat (each hot neighbor, plus each tick in warm air) before it melts. */
+  static meltTicks = 12;
+
+  constructor() {
+    super();
+    // Like sand, gaps in heat contact don't erase it.
+    this.meltProgress = 0;
+  }
 
   update(x, y, world) {
-    const touchingHot = [[0, -1], [1, 0], [0, 1], [-1, 0]].some(([dx, dy]) => {
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
       const neighbor = world.get(x + dx, y + dy);
-      return neighbor?.type === 'fire' || neighbor?.heatLevel > 0 || neighbor?.isMolten === true;
-    });
-    if (touchingHot || world.heat.get(x, y) >= Snow.meltTemperature) {
+      if (neighbor?.type === 'fire' || neighbor?.heatLevel > 0 || neighbor?.isMolten === true) this.meltProgress++;
+    }
+    if (world.heat.get(x, y) >= Snow.meltTemperature) this.meltProgress++;
+    if (this.meltProgress >= Snow.meltTicks) {
       world.heat.add(x, y, -Snow.meltHeat);
-      world.set(x, y, new Water());
+      world.set(x, y, new Water(Water.meltChillTicks));
       return;
     }
     super.update(x, y, world);
@@ -354,9 +363,23 @@ export class Water extends Liquid {
   static boilChance = 0.05;
   /** Heat used up turning one water cell into steam. */
   static boilHeat = 120;
+  /** Ticks that fresh meltwater from snow stays ice-cold: fire touching it goes out instead of boiling it. */
+  static meltChillTicks = 30;
+
+  constructor(chill = 0) {
+    super();
+    this.chill = chill;
+  }
+
+  // Packed snow is close to waterproof: meltwater runs over it and off its slopes instead of sinking in.
+  canDisplace(other, rising = false) {
+    if (other?.type === 'snow') return false;
+    return super.canDisplace(other, rising);
+  }
 
   update(x, y, world) {
-    if (world.heat.get(x, y) >= Water.boilTemperature && world.random() < Water.boilChance) {
+    if (this.chill > 0) this.chill--;
+    else if (world.heat.get(x, y) >= Water.boilTemperature && world.random() < Water.boilChance) {
       world.heat.add(x, y, -Water.boilHeat);
       world.set(x, y, new Steam());
       return;
@@ -528,9 +551,10 @@ export class Fire extends FireCategory {
     for (const [dx, dy] of neighbors) {
       const waterX = x + dx;
       const waterY = y + dy;
-      if (world.get(waterX, waterY)?.type !== 'water') continue;
+      const water = world.get(waterX, waterY);
+      if (water?.type !== 'water') continue;
 
-      world.set(waterX, waterY, new Steam());
+      if (water.chill === 0) world.set(waterX, waterY, new Steam());
       world.set(x, y, null);
       return;
     }

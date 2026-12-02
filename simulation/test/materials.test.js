@@ -647,28 +647,65 @@ test('snow floats on water', () => {
   assert.deepEqual(rowsFromWorld(world), ['n', 'w', '#']);
 });
 
-test('snow melts into water on anything hot', () => {
+test('water runs off snow instead of sinking into it', () => {
+  const world = worldFromRows(['..w..', '.....', '..n..', '.nnn.', '#####']);
+  stepN(world, 20);
+  const rows = rowsFromWorld(world);
+  // The mound keeps its shape, and the water has slid down its side to the floor.
+  assert.equal(rows[2], '..n..');
+  assert.equal(rows[3].slice(1, 4), 'nnn');
+  assert.ok(rows[3][0] === 'w' || rows[3][4] === 'w', rows.join('\n'));
+});
+
+test('snow melts into water after a short while on anything hot', () => {
   const metal = worldFromRows(['n', 'm']);
-  metal.get(0, 1).heatLevel = 1;
+  for (let i = 0; i < Snow.meltTicks - 1; i++) {
+    metal.get(0, 1).heatLevel = 1;
+    metal.step();
+  }
+  assert.equal(metal.get(0, 0)?.type, 'snow');
   metal.step();
   assert.equal(metal.get(0, 0)?.type, 'water');
 
   const glass = worldFromRows(['n', '.']);
   glass.set(0, 1, new Glass(Glass.maxTemperature));
-  glass.step();
+  stepN(glass, Snow.meltTicks);
   assert.equal(glass.get(0, 0)?.type, 'water');
-
-  const fire = worldFromRows(['f', 'n', '#']);
-  fire.step();
-  assert.equal(fire.grid.countByType().snow, undefined);
 });
 
 test('snow melts in warm air, using up some of the heat', () => {
   const world = worldFromRows(['n', '#']);
-  world.heat.set(0, 0, Snow.meltTemperature + 50);
-  world.step();
+  for (let i = 0; i < Snow.meltTicks; i++) {
+    world.heat.set(0, 0, Snow.meltTemperature + 50);
+    world.step();
+  }
   assert.equal(world.get(0, 0)?.type, 'water');
   assert.ok(world.heat.get(0, 0) < Snow.meltTemperature + 50 - Snow.meltHeat + 1);
+});
+
+test('fire held on snow melts it into water instead of boiling it into steam', () => {
+  const world = worldFromRows(['.....', '.....', 'nnnnn', '#####']);
+  for (let i = 0; i < 40; i++) {
+    for (let x = 0; x < 5; x++) for (let y = 0; y < 2; y++) if (world.isEmpty(x, y)) world.set(x, y, new Fire());
+    world.step();
+  }
+  const counts = world.grid.countByType();
+  assert.equal(counts.snow, undefined);
+  assert.equal(counts.water, 5);
+  assert.equal(counts.steam, undefined);
+});
+
+test('meltwater only resists fire while it is fresh, then turns to steam like normal water', () => {
+  const world = worldFromRows(['.', '.', '#']);
+  world.set(0, 1, new Water(Water.meltChillTicks));
+  world.set(0, 0, new Fire());
+  world.step();
+  assert.equal(world.get(0, 1)?.type, 'water');
+
+  stepN(world, Water.meltChillTicks);
+  world.set(0, 0, new Fire());
+  world.step();
+  assert.equal(world.get(0, 1)?.type, 'steam');
 });
 
 test('fire lifetime is half its previous 100-tick duration', () => {
