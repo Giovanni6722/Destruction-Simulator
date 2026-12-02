@@ -250,6 +250,33 @@ export class Sand extends Powder {
   }
 }
 
+/** A powder that melts into water the moment it touches anything hot, or sits in warm air. */
+export class Snow extends Powder {
+  static type = 'snow';
+  static symbol = 'n';
+  static color = '#f1f5f9';
+  static density = 0.9;
+  static conductivity = 0.08;
+  static heatCapacity = 3;
+  /** Snow in air (or on a surface) this warm melts. */
+  static meltTemperature = 40;
+  /** Heat used up melting one snow cell, so snow cools what it lands on. */
+  static meltHeat = 30;
+
+  update(x, y, world) {
+    const touchingHot = [[0, -1], [1, 0], [0, 1], [-1, 0]].some(([dx, dy]) => {
+      const neighbor = world.get(x + dx, y + dy);
+      return neighbor?.type === 'fire' || neighbor?.heatLevel > 0 || neighbor?.isMolten === true;
+    });
+    if (touchingHot || world.heat.get(x, y) >= Snow.meltTemperature) {
+      world.heat.add(x, y, -Snow.meltHeat);
+      world.set(x, y, new Water());
+      return;
+    }
+    super.update(x, y, world);
+  }
+}
+
 /**
  * Clear solid when cold. While its temperature is at or above meltPoint it is molten: with nothing under
  * it, it falls like anything else, but it spreads like a thick, slow liquid (only on some ticks), so it
@@ -589,6 +616,7 @@ export const MATERIALS = {
   wood: Wood,
   metal: Metal,
   sand: Sand,
+  snow: Snow,
   glass: Glass,
   water: Water,
   plant: Plant,

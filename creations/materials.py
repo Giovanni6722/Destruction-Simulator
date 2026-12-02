@@ -14,6 +14,7 @@ COLORS = {
     "wood": "#8b5a2b",
     "metal": "#a3a3a3",
     "sand": "#e2c275",
+    "snow": "#f1f5f9",
     "glass": "#cfeaf2",
     "water": "#3b82f6",
     "oil": "#a16207",

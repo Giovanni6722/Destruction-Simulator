@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MATERIALS, createPixel, Fire, Glass, Metal, Oil, Plant, Sand, Stone, Steam, Water, Wood } from '../src/materials/index.js';
+import { MATERIALS, createPixel, Fire, Glass, Metal, Oil, Plant, Sand, Snow, Stone, Steam, Water, Wood } from '../src/materials/index.js';
 import { createRandom } from '../src/random.js';
 import { worldFromRows, rowsFromWorld, stepN } from './helpers.js';
 
@@ -629,6 +629,46 @@ test('hot water boils into steam', () => {
 test('glass temperature must be a non-negative number', () => {
   assert.throws(() => new Glass(-1), RangeError);
   assert.throws(() => new Glass(NaN), RangeError);
+});
+
+// --- Snow ---
+
+test('cold snow falls and piles like a powder', () => {
+  const world = worldFromRows(['.n.', '...', '...', '###']);
+  world.set(1, 1, createPixel('snow'));
+  stepN(world, 10);
+  assert.equal(world.grid.countByType().snow, 2);
+  assert.equal(world.get(1, 2)?.type, 'snow');
+});
+
+test('snow floats on water', () => {
+  const world = worldFromRows(['n', 'w', '#']);
+  stepN(world, 10);
+  assert.deepEqual(rowsFromWorld(world), ['n', 'w', '#']);
+});
+
+test('snow melts into water on anything hot', () => {
+  const metal = worldFromRows(['n', 'm']);
+  metal.get(0, 1).heatLevel = 1;
+  metal.step();
+  assert.equal(metal.get(0, 0)?.type, 'water');
+
+  const glass = worldFromRows(['n', '.']);
+  glass.set(0, 1, new Glass(Glass.maxTemperature));
+  glass.step();
+  assert.equal(glass.get(0, 0)?.type, 'water');
+
+  const fire = worldFromRows(['f', 'n', '#']);
+  fire.step();
+  assert.equal(fire.grid.countByType().snow, undefined);
+});
+
+test('snow melts in warm air, using up some of the heat', () => {
+  const world = worldFromRows(['n', '#']);
+  world.heat.set(0, 0, Snow.meltTemperature + 50);
+  world.step();
+  assert.equal(world.get(0, 0)?.type, 'water');
+  assert.ok(world.heat.get(0, 0) < Snow.meltTemperature + 50 - Snow.meltHeat + 1);
 });
 
 test('fire lifetime is half its previous 100-tick duration', () => {
