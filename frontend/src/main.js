@@ -1,6 +1,7 @@
 import { World } from '../../simulation/src/World.js';
 import { MATERIALS, createPixel } from '../../simulation/src/materials/index.js';
 import { ERASE, paintAt, paintLine } from './brush.js';
+import { defineCustom } from './custom.js';
 import { createRenderer } from './renderer.js';
 
 const WIDTH = 120; // default (Medium) canvas size; the backend's creations/materials.py mirrors these two numbers
@@ -18,7 +19,10 @@ const MAX_UNDO = 30;
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('canvas');
-const state = { material: 'sand', brush: 2, shape: 'circle', speed: 1, paused: false };
+const state = {
+  material: 'sand', brush: 2, shape: 'circle', speed: 1, paused: false,
+  custom: { color: '#b84dff', behavior: 'powder', weight: 2 }, // the editor's starting values match index.html
+};
 const undoStack = [];
 let stroke = null; // { id, erase, cell } while a pointer is painting
 let size = SIZES[1]; // the current canvas size (an entry of SIZES)
@@ -44,6 +48,8 @@ function selectMaterial(type) {
 }
 
 // One button per material in the engine's registry, so new materials appear automatically.
+// The custom element is registered first so it gets its button too (last in the list).
+defineCustom(state.custom);
 for (const [type, { color }] of Object.entries(MATERIALS)) {
   const button = document.createElement('button');
   button.textContent = type[0].toUpperCase() + type.slice(1);
@@ -51,9 +57,41 @@ for (const [type, { color }] of Object.entries(MATERIALS)) {
   button.dataset.material = type;
   button.setAttribute('aria-pressed', type === state.material);
   button.onclick = () => selectMaterial(type);
+  if (type === 'custom') button.popoverTargetElement = $('custom-editor'); // this button also opens its editor
   $('materials').append(button);
 }
 $('erase').onclick = () => selectMaterial(ERASE);
+
+// Custom element editor: any change redefines the element and selects it, so the next stroke paints the new version.
+function editCustom(changes) {
+  const { custom } = state;
+  Object.assign(custom, changes);
+  defineCustom(custom);
+  $('materials').querySelector('[data-material="custom"]').style.setProperty('--c', custom.color);
+  for (const button of $('behaviors').children) button.setAttribute('aria-pressed', button.dataset.behavior === custom.behavior);
+  $('weight').disabled = custom.behavior === 'solid' || custom.behavior === 'gas'; // neither uses weight (see custom.js)
+  $('weight-value').textContent = custom.weight;
+  selectMaterial('custom');
+}
+$('custom-color').oninput = (e) => editCustom({ color: e.target.value });
+$('weight').oninput = (e) => editCustom({ weight: Number(e.target.value) });
+for (const button of $('behaviors').children) button.onclick = () => editCustom({ behavior: button.dataset.behavior });
+
+// The editor pops up beside the sidebar, or under the Custom button when there is no room beside it (a phone).
+const EDITOR_WIDTH = 220;
+$('custom-editor').addEventListener('beforetoggle', (e) => {
+  if (e.newState !== 'open') return;
+  const button = $('materials').querySelector('[data-material="custom"]').getBoundingClientRect();
+  const sidebar = $('materials').closest('.panel').getBoundingClientRect();
+  const beside = sidebar.right + 8 + EDITOR_WIDTH <= innerWidth - 8;
+  const top = beside ? button.top : button.bottom + 6;
+  Object.assign(e.target.style, {
+    width: `${EDITOR_WIDTH}px`,
+    left: `${beside ? sidebar.right + 8 : Math.min(button.left, innerWidth - EDITOR_WIDTH - 8)}px`,
+    top: `${top}px`,
+    maxHeight: `${innerHeight - top - 8}px`, // scrolls instead of running off a short screen
+  });
+});
 
 // One button per canvas size. Switching starts a fresh canvas; Undo brings the old one back.
 for (const next of SIZES) {
