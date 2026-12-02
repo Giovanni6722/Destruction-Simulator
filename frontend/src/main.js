@@ -3,19 +3,39 @@ import { MATERIALS, createPixel } from '../../simulation/src/materials/index.js'
 import { ERASE, paintAt, paintLine } from './brush.js';
 import { createRenderer } from './renderer.js';
 
-const WIDTH = 120;
+const WIDTH = 120; // default (Medium) canvas size; the backend's creations/materials.py mirrors these two numbers
 const HEIGHT = 90;
+// Canvas sizes, in cells. The backend only accepts Medium for saved creations so far.
+const SIZES = [
+  { name: 'Small', width: 80, height: 60 },
+  { name: 'Medium', width: WIDTH, height: HEIGHT },
+  { name: 'Large', width: 160, height: 120 },
+  { name: 'Huge', width: 240, height: 180 },
+];
 const TICKS_PER_SECOND = 60; // engine ticks per second at 1x speed
 const MAX_TICKS_PER_FRAME = 16; // a slow frame never runs more than this many ticks
 const MAX_UNDO = 30;
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('canvas');
-const world = new World(WIDTH, HEIGHT);
-const draw = createRenderer(canvas.getContext('2d'), WIDTH, HEIGHT);
 const state = { material: 'sand', brush: 2, shape: 'circle', speed: 1, paused: false };
 const undoStack = [];
 let stroke = null; // { id, erase, cell } while a pointer is painting
+let size = SIZES[1]; // the current canvas size (an entry of SIZES)
+let world;
+let draw;
+
+// Starts a fresh, empty canvas of the given size.
+function applySize(next) {
+  size = next;
+  world = new World(size.width, size.height);
+  canvas.width = size.width;
+  canvas.height = size.height;
+  canvas.style.aspectRatio = `${size.width} / ${size.height}`;
+  draw = createRenderer(canvas.getContext('2d'), size.width, size.height);
+  stroke = null;
+  for (const button of $('sizes').children) button.setAttribute('aria-pressed', button.dataset.size === size.name);
+}
 
 function selectMaterial(type) {
   state.material = type;
@@ -35,16 +55,35 @@ for (const [type, { color }] of Object.entries(MATERIALS)) {
 }
 $('erase').onclick = () => selectMaterial(ERASE);
 
-// Undo: a snapshot is a plain array with one material type (or null) per cell.
+// One button per canvas size. Switching starts a fresh canvas; Undo brings the old one back.
+for (const next of SIZES) {
+  const button = document.createElement('button');
+  const dims = document.createElement('small');
+  dims.textContent = `${next.width}×${next.height}`;
+  button.append(next.name, dims);
+  button.dataset.size = next.name;
+  button.onclick = () => {
+    if (next === size) return;
+    pushUndo();
+    applySize(next);
+  };
+  $('sizes').append(button);
+}
+applySize(size);
+
+// Undo: a snapshot is the canvas size plus a plain array with one material type (or null) per cell.
 function pushUndo() {
-  undoStack.push(world.grid.cells.map((pixel) => pixel && pixel.type));
+  undoStack.push({ size, types: world.grid.cells.map((pixel) => pixel && pixel.type) });
   if (undoStack.length > MAX_UNDO) undoStack.shift();
   $('undo').disabled = false;
 }
 
 $('undo').onclick = () => {
-  const types = undoStack.pop();
-  types?.forEach((type, i) => world.set(i % WIDTH, Math.floor(i / WIDTH), type && createPixel(type)));
+  const snapshot = undoStack.pop();
+  if (snapshot) {
+    if (snapshot.size !== size) applySize(snapshot.size);
+    snapshot.types.forEach((type, i) => world.set(i % size.width, Math.floor(i / size.width), type && createPixel(type)));
+  }
   $('undo').disabled = undoStack.length === 0;
 };
 $('clear').onclick = () => { pushUndo(); world.grid.cells.fill(null); };
@@ -67,8 +106,8 @@ $('pause').onclick = (e) => {
 const cellAt = (e) => {
   const rect = canvas.getBoundingClientRect();
   return [
-    Math.floor(((e.clientX - rect.left) / rect.width) * WIDTH),
-    Math.floor(((e.clientY - rect.top) / rect.height) * HEIGHT),
+    Math.floor(((e.clientX - rect.left) / rect.width) * size.width),
+    Math.floor(((e.clientY - rect.top) / rect.height) * size.height),
   ];
 };
 const stamp = () => paintAt(world, ...stroke.cell, stroke.erase ? ERASE : state.material, state.brush, state.shape);

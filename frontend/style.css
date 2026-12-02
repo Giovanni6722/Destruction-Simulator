@@ -82,6 +82,9 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px d
 }
 #shapes button { display: grid; place-items: center; padding: 6px; }
 #shapes svg { width: 22px; height: 22px; fill: currentColor; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+#sizes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+#sizes button { display: grid; padding: 4px; line-height: 1.25; }
+#sizes small { font-size: 10px; font-weight: normal; color: var(--muted); }
 
 /* Brush slider: sunken track, gold beveled thumb */
 input[type='range'] { appearance: none; width: 100%; height: 16px; margin: 0; background: transparent; vertical-align: middle; }
@@ -129,5 +132,6 @@ canvas { display: block; width: 100%; aspect-ratio: 4 / 3; background: #0b0d12; 
   .layout { grid-template-columns: 1fr; }
   .sidebar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sidebar > section:first-child { grid-column: 1 / -1; }
-  #materials { grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); }
+  .sidebar > section:last-child { grid-column: 1 / -1; }
+  #materials, #sizes { grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); }
 }
