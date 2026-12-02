@@ -40,7 +40,7 @@ for (const [type, { color }] of Object.entries(MATERIALS)) {
   $('materials').append(button);
 }
 $('erase').onclick = () => selectMaterial(ERASE);
-setupGallery(world, WIDTH, HEIGHT, createPixel);
+setupGallery(world, WIDTH, HEIGHT, createPixel, pushUndo); // loading a build can be undone
 
 // Undo: a snapshot is a plain array with one material type (or null) per cell.
 function pushUndo() {

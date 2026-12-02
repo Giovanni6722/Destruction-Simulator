@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const allowed = [join(root, 'frontend') + sep, join(root, 'simulation', 'src') + sep];
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg' };
 const port = Number(process.env.PORT) || 8080;
 const backend = new URL(process.env.BACKEND_URL || 'http://127.0.0.1:8000'); // the Django server (manage.py runserver)
 

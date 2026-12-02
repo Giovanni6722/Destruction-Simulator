@@ -26,6 +26,24 @@ test('all brush shapes have distinct footprints and size 1 remains one cell', ()
   assert.equal(new Set(footprints).size, shapes.length);
 });
 
+test('the hand-drawn star and trapezoid are mirror images, cover the cursor and grow with size', () => {
+  for (const shape of ['star', 'trapezoid']) {
+    let previous = 1;
+    for (const size of [2, 3, 4, 5]) {
+      const offsets = brushOffsets(size, shape);
+      const keys = new Set(offsets.map(([dx, dy]) => `${dx},${dy}`));
+      assert.ok(offsets.every(([dx, dy]) => keys.has(`${-dx},${dy}`)), `${shape} ${size} is lopsided`);
+      assert.ok(keys.has('0,0'), `${shape} ${size} misses the cursor cell`);
+      assert.ok(offsets.length > previous, `${shape} ${size} is not bigger than the size below`);
+      previous = offsets.length;
+    }
+  }
+  // The star points straight up: its top row is one cell in the middle column.
+  const star = brushOffsets(5, 'star');
+  const top = Math.min(...star.map(([, dy]) => dy));
+  assert.deepEqual(star.filter(([, dy]) => dy === top), [[0, top]]);
+});
+
 test('selected shape is used for painting and erasing', () => {
   const world = newWorld();
   paintAt(world, 5, 5, 'stone', 3, 'square');
