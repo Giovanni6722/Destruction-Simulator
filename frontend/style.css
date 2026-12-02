@@ -175,7 +175,7 @@ input[type='range']::-moz-range-thumb {
   background: repeating-linear-gradient(rgba(0, 0, 0, 0.16) 0 1px, transparent 1px 3px);
   box-shadow: inset 0 0 70px rgba(0, 0, 0, 0.55);
 }
-canvas { display: block; width: 100%; aspect-ratio: 4 / 3; background: #0b0d12; image-rendering: pixelated; touch-action: none; cursor: crosshair; }
+canvas { display: block; width: 100%; aspect-ratio: 4 / 3; background: #0b0d12; image-rendering: pixelated; touch-action: none; cursor: none; } /* the brush outline shows where you paint */
 
 /* Status bar: hint on the left, LED counter on the right */
 .statusbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
@@ -189,6 +189,24 @@ canvas { display: block; width: 100%; aspect-ratio: 4 / 3; background: #0b0d12; 
 @keyframes blink { to { visibility: hidden; } }
 @media (prefers-reduced-motion: reduce) { #stats::before { animation: none; } }
 
+/* Snow falling over the page border, behind the panels. Near, middle and far flakes (three of each,
+   scattered so no columns show); nearer ones are bigger and fall faster. Each layer moves exactly one
+   tile per loop, so the loop has no jump. */
+body::before {
+  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  --near: rgba(255, 255, 255, 0.95) 3px, transparent 3.5px;
+  --mid: rgba(255, 255, 255, 0.8) 2px, transparent 2.5px;
+  --far: rgba(255, 255, 255, 0.6) 1.2px, transparent 1.7px;
+  background-image:
+    radial-gradient(circle at 15% 20%, var(--near)), radial-gradient(circle at 30% 10%, var(--mid)), radial-gradient(circle at 50% 30%, var(--far)),
+    radial-gradient(circle at 60% 55%, var(--near)), radial-gradient(circle at 75% 40%, var(--mid)), radial-gradient(circle at 15% 80%, var(--far)),
+    radial-gradient(circle at 85% 85%, var(--near)), radial-gradient(circle at 10% 75%, var(--mid)), radial-gradient(circle at 80% 65%, var(--far));
+  background-size: 220px 240px, 150px 170px, 90px 110px; /* near, mid, far (the list repeats) */
+  animation: snow 16s linear infinite;
+}
+@keyframes snow { to { background-position: 0 240px, 0 170px, 0 110px; } }
+@media (prefers-reduced-motion: reduce) { body::before { animation: none; } }
+
 /* Post / gallery dialogs: the same sunken panels, floating over a dimmed page */
 dialog.panel { width: min(440px, calc(100% - 32px)); padding: 0; color: var(--text); box-shadow: 0 10px 36px #000; }
 dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
@@ -197,6 +215,9 @@ dialog fieldset { border: 2px groove var(--light); }
 dialog fieldset[hidden] { display: none; }
 dialog legend, dialog label { color: var(--muted); font-size: 11px; font-weight: bold; text-transform: uppercase; }
 dialog label { display: grid; gap: 3px; }
+#shortcuts-dialog { width: min(300px, calc(100% - 32px)); }
+#shortcuts-dialog table { width: 100%; margin-bottom: 10px; border-spacing: 0 4px; }
+kbd { padding: 1px 6px; font: bold 12px 'Courier New', monospace; color: var(--accent-hi); background: #000; border: 1px solid var(--light); }
 dialog input, dialog textarea {
   font: 13px Tahoma, sans-serif; padding: 4px; color: var(--text); background: #000;
   border: 2px solid; border-color: var(--dark) var(--light) var(--light) var(--dark);
