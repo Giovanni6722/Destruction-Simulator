@@ -189,24 +189,6 @@ canvas { display: block; width: 100%; aspect-ratio: 4 / 3; background: #0b0d12; 
 @keyframes blink { to { visibility: hidden; } }
 @media (prefers-reduced-motion: reduce) { #stats::before { animation: none; } }
 
-/* Snow falling over the page border, behind the panels. Near, middle and far flakes (three of each,
-   scattered so no columns show); nearer ones are bigger and fall faster. Each layer moves exactly one
-   tile per loop, so the loop has no jump. */
-body::before {
-  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  --near: rgba(255, 255, 255, 0.95) 3px, transparent 3.5px;
-  --mid: rgba(255, 255, 255, 0.8) 2px, transparent 2.5px;
-  --far: rgba(255, 255, 255, 0.6) 1.2px, transparent 1.7px;
-  background-image:
-    radial-gradient(circle at 15% 20%, var(--near)), radial-gradient(circle at 30% 10%, var(--mid)), radial-gradient(circle at 50% 30%, var(--far)),
-    radial-gradient(circle at 60% 55%, var(--near)), radial-gradient(circle at 75% 40%, var(--mid)), radial-gradient(circle at 15% 80%, var(--far)),
-    radial-gradient(circle at 85% 85%, var(--near)), radial-gradient(circle at 10% 75%, var(--mid)), radial-gradient(circle at 80% 65%, var(--far));
-  background-size: 220px 240px, 150px 170px, 90px 110px; /* near, mid, far (the list repeats) */
-  animation: snow 16s linear infinite;
-}
-@keyframes snow { to { background-position: 0 240px, 0 170px, 0 110px; } }
-@media (prefers-reduced-motion: reduce) { body::before { animation: none; } }
-
 /* Post / gallery dialogs: the same sunken panels, floating over a dimmed page */
 dialog.panel { width: min(440px, calc(100% - 32px)); padding: 0; color: var(--text); box-shadow: 0 10px 36px #000; }
 dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
