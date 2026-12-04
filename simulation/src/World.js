@@ -1,6 +1,7 @@
 import { Grid } from './Grid.js';
 import { createRandom } from './random.js';
 import { HeatField } from './Heat.js';
+import { WindField } from './Wind.js';
 
 export class World {
   constructor(width, height, { seed = Date.now() } = {}) {
@@ -9,6 +10,7 @@ export class World {
     this.random = createRandom(seed);
     this.plantComponents = new Map();
     this.heat = new HeatField(width, height);
+    this.wind = new WindField(width, height);
     // Set by tryMove when it displaces a pixel that hasn't updated this tick.
     this.displacedPending = false;
   }
@@ -93,6 +95,8 @@ export class World {
       this.displacedPending = false;
       this.scan();
     } while (this.displacedPending);
+    // Faded after the scan, so a push added between ticks acts at full strength first.
+    this.wind.step();
   }
 
   /** Updates, bottom row first, every pixel that hasn't updated this tick. */
@@ -129,5 +133,31 @@ export class World {
     this.grid.swap(x, y, tx, ty);
     this.heat.swap(x, y, tx, ty); // a pixel carries its temperature with it
     return true;
+  }
+
+  /**
+   * Lets the wind at (x, y) push the pixel there one cell. Called by the movable categories in place
+   * of their usual movement, so a blown pixel still burns, melts or ages as normal that tick.
+   * The chance of a push is the wind's strength times the pixel's windSusceptibility. The step
+   * follows the wind's direction: a wind of (1, 0) always steps right, and (0.7, -0.7) mostly steps
+   * up-right. With no wind here it uses no random numbers, so calm worlds behave exactly as before.
+   * @returns {boolean} whether the pixel was pushed
+   */
+  blow(x, y) {
+    if (!this.wind.active) return false;
+    const [vx, vy] = this.wind.get(x, y);
+    if (vx === 0 && vy === 0) return false;
+    const pixel = this.grid.get(x, y);
+    if (!pixel || pixel.isStatic || !pixel.windSusceptibility) return false;
+    const strength = Math.hypot(vx, vy);
+    if (this.random() >= strength * pixel.windSusceptibility) return false;
+    let dx = this.random() < Math.abs(vx) / strength ? Math.sign(vx) : 0;
+    let dy = this.random() < Math.abs(vy) / strength ? Math.sign(vy) : 0;
+    if (dx === 0 && dy === 0) {
+      // Neither axis came up: step along the stronger one.
+      if (Math.abs(vx) >= Math.abs(vy)) dx = Math.sign(vx);
+      else dy = Math.sign(vy);
+    }
+    return this.tryMove(x, y, x + dx, y + dy);
   }
 }
