@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { World } from '../../simulation/src/World.js';
 import { createPixel } from '../../simulation/src/materials/index.js';
-import { ERASE, brushOffsets, brushOutline, lineCells, paintAt, paintLine } from '../src/brush.js';
+import {
+  BLOW_EDGE, BLOW_PER_CELL, ERASE, blowLine, brushOffsets, brushOutline, lineCells, paintAt, paintLine,
+} from '../src/brush.js';
 
 const newWorld = () => new World(10, 10, { seed: 1 });
 const count = (world) => world.grid.cells.filter(Boolean).length;
@@ -101,4 +103,68 @@ test('the brush outline is the edge of the stamp, without its middle', () => {
   const outline = brushOutline(2, 'square'); // a 3x3 square: its 8 edge cells
   assert.equal(outline.length, 8);
   assert.ok(!outline.some(([dx, dy]) => dx === 0 && dy === 0));
+});
+
+const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-6, `${actual} ≈ ${expected}`);
+const windy = (world) => {
+  const cells = [];
+  for (let y = 0; y < world.height; y++) {
+    for (let x = 0; x < world.width; x++) {
+      const [vx, vy] = world.wind.get(x, y);
+      if (vx !== 0 || vy !== 0) cells.push([x, y, vx, vy]);
+    }
+  }
+  return cells;
+};
+
+test('blowLine pushes the way the pointer moved, harder the farther it moved', () => {
+  const world = newWorld();
+  blowLine(world, [2, 5], [3, 5], 1); // one cell right
+  close(world.wind.get(3, 5)[0], BLOW_PER_CELL);
+  assert.equal(world.wind.get(3, 5)[1], 0);
+
+  const fast = newWorld();
+  blowLine(fast, [2, 5], [4, 5], 1); // two cells right in one event
+  close(fast.wind.get(4, 5)[0], 2 * BLOW_PER_CELL);
+});
+
+test('blowLine follows any drag direction, diagonals included', () => {
+  const world = newWorld();
+  blowLine(world, [5, 5], [4, 4], 1); // up-left
+  const [vx, vy] = world.wind.get(4, 4);
+  assert.ok(vx < 0 && vy < 0);
+  close(vx, vy);
+  close(Math.hypot(vx, vy), Math.SQRT2 * BLOW_PER_CELL);
+});
+
+test('blowLine adds nothing when the pointer has not moved', () => {
+  const world = newWorld();
+  blowLine(world, [5, 5], [5, 5], 3);
+  assert.deepEqual(windy(world), []);
+  assert.equal(world.wind.active, false);
+});
+
+test('blowLine covers the stamp along the whole line, strongest in the middle', () => {
+  const world = newWorld();
+  blowLine(world, [3, 5], [5, 5], 2, 'square');
+  const covered = new Set(windy(world).map(([x, y]) => `${x},${y}`));
+  for (let x = 2; x <= 6; x++) for (let y = 4; y <= 6; y++) assert.ok(covered.has(`${x},${y}`), `${x},${y} has wind`);
+  assert.equal(covered.size, 15, 'nothing outside the swept stamps');
+  const push = 2 * BLOW_PER_CELL;
+  close(world.wind.get(4, 5)[0], push); // on the line
+  close(world.wind.get(6, 6)[0], push * BLOW_EDGE); // a corner of the last stamp
+});
+
+test('blowLine pushes overlapping stamp cells only once per call', () => {
+  const world = newWorld();
+  blowLine(world, [2, 5], [6, 5], 3);
+  close(world.wind.get(4, 5)[0], 4 * BLOW_PER_CELL); // would be far stronger if the 5 stamps stacked
+});
+
+test('blowLine never places or moves pixels and skips cells off the grid', () => {
+  const world = newWorld();
+  world.set(1, 1, createPixel('sand'));
+  blowLine(world, [0, 0], [1, 0], 3);
+  assert.equal(count(world), 1);
+  assert.ok(windy(world).every(([x, y]) => x >= 0 && y >= 0));
 });
