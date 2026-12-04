@@ -72,6 +72,7 @@ The frontend runs 60 ticks per second at 1× speed (¼×, 2× and 4× also avail
 | Metal | Solid | Heats when next to fire, and heat spreads through connected metal. Cools from the outside in. When hot it boils touching water into steam, and at full heat it ignites flammable neighbors. Water cools it, and long contact rusts it. |
 | Plant | Solid | Grows by absorbing water it touches. Burns fast. |
 | Sand | Powder | Falls and piles. Sinks through liquids. Melts into molten glass when held against fire or hot metal, or left in a hot oven. |
+| Snow | Powder | Falls and piles. Floats on water, and water runs off it rather than soaking in. Melts into water after a moment touching anything hot (fire, warm metal, molten glass) or sitting in warm air. Fresh meltwater is ice-cold: for a short while fire touching it goes out instead of boiling it into steam. |
 | Glass | Solid | Clear solid when cold. When hot it's molten: it falls normally but spreads slowly and thickly, levels out or fills its mold, then sets solid as it cools. Reheating softens it again. |
 | Water | Liquid | Falls and levels out. Turns fire into steam. Boils into steam when the heat around it gets high enough. |
 | Oil | Liquid | Floats on water. Catches fire after a short contact delay. |

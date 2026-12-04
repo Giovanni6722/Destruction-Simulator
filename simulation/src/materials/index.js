@@ -250,6 +250,42 @@ export class Sand extends Powder {
   }
 }
 
+/** A powder that melts into water the moment it touches anything hot, or sits in warm air. */
+export class Snow extends Powder {
+  static type = 'snow';
+  static symbol = 'n';
+  static color = '#f1f5f9';
+  static density = 0.9;
+  static conductivity = 0.08;
+  static heatCapacity = 3;
+  /** Snow in air (or on a surface) this warm melts. */
+  static meltTemperature = 40;
+  /** Heat used up melting one snow cell, so snow cools what it lands on. */
+  static meltHeat = 30;
+  /** Ticks of heat (each hot neighbor, plus each tick in warm air) before it melts. */
+  static meltTicks = 12;
+
+  constructor() {
+    super();
+    // Like sand, gaps in heat contact don't erase it.
+    this.meltProgress = 0;
+  }
+
+  update(x, y, world) {
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const neighbor = world.get(x + dx, y + dy);
+      if (neighbor?.type === 'fire' || neighbor?.heatLevel > 0 || neighbor?.isMolten === true) this.meltProgress++;
+    }
+    if (world.heat.get(x, y) >= Snow.meltTemperature) this.meltProgress++;
+    if (this.meltProgress >= Snow.meltTicks) {
+      world.heat.add(x, y, -Snow.meltHeat);
+      world.set(x, y, new Water(Water.meltChillTicks));
+      return;
+    }
+    super.update(x, y, world);
+  }
+}
+
 /**
  * Clear solid when cold. While its temperature is at or above meltPoint it is molten: with nothing under
  * it, it falls like anything else, but it spreads like a thick, slow liquid (only on some ticks), so it
@@ -327,9 +363,23 @@ export class Water extends Liquid {
   static boilChance = 0.05;
   /** Heat used up turning one water cell into steam. */
   static boilHeat = 120;
+  /** Ticks that fresh meltwater from snow stays ice-cold: fire touching it goes out instead of boiling it. */
+  static meltChillTicks = 30;
+
+  constructor(chill = 0) {
+    super();
+    this.chill = chill;
+  }
+
+  // Packed snow is close to waterproof: meltwater runs over it and off its slopes instead of sinking in.
+  canDisplace(other, rising = false) {
+    if (other?.type === 'snow') return false;
+    return super.canDisplace(other, rising);
+  }
 
   update(x, y, world) {
-    if (world.heat.get(x, y) >= Water.boilTemperature && world.random() < Water.boilChance) {
+    if (this.chill > 0) this.chill--;
+    else if (world.heat.get(x, y) >= Water.boilTemperature && world.random() < Water.boilChance) {
       world.heat.add(x, y, -Water.boilHeat);
       world.set(x, y, new Steam());
       return;
@@ -501,9 +551,10 @@ export class Fire extends FireCategory {
     for (const [dx, dy] of neighbors) {
       const waterX = x + dx;
       const waterY = y + dy;
-      if (world.get(waterX, waterY)?.type !== 'water') continue;
+      const water = world.get(waterX, waterY);
+      if (water?.type !== 'water') continue;
 
-      world.set(waterX, waterY, new Steam());
+      if (water.chill === 0) world.set(waterX, waterY, new Steam());
       world.set(x, y, null);
       return;
     }
@@ -589,6 +640,7 @@ export const MATERIALS = {
   wood: Wood,
   metal: Metal,
   sand: Sand,
+  snow: Snow,
   glass: Glass,
   water: Water,
   plant: Plant,
