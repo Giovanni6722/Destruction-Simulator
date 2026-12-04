@@ -31,6 +31,10 @@
               <button type="button" data-shape="trapezoid" aria-label="Trapezoid" title="Trapezoid" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10l5 16H2z" /></svg></button>
             </div>
           </section>
+          <section class="panel">
+            <h2>Canvas size</h2>
+            <div id="sizes" role="group" aria-label="Canvas size"></div>
+          </section>
         </aside>
         <div class="workspace">
           <section class="panel">
@@ -67,6 +71,19 @@
         </div>
       </div>
     </main>
+    <div id="custom-editor" class="panel" popover role="dialog" aria-label="Custom element">
+      <h2>Custom element <button type="button" popovertarget="custom-editor" popovertargetaction="hide" aria-label="Close">×</button></h2>
+      <div id="custom">
+        <label>Color <input id="custom-color" type="color" value="#b84dff" /></label>
+        <div id="behaviors" role="group" aria-label="Custom element behavior">
+          <button type="button" data-behavior="solid" aria-pressed="false">Solid</button>
+          <button type="button" data-behavior="powder" aria-pressed="true">Powder</button>
+          <button type="button" data-behavior="liquid" aria-pressed="false">Liquid</button>
+          <button type="button" data-behavior="gas" aria-pressed="false">Gas</button>
+        </div>
+        <label>Weight <b id="weight-value">2</b> <input id="weight" type="range" min="0.5" max="10" step="0.5" value="2" /></label>
+      </div>
+    </div>
     <dialog id="post-dialog" class="panel" aria-labelledby="post-heading">
       <h2 id="post-heading">Post your build</h2>
       <form id="post-form">

@@ -64,13 +64,18 @@ export function preview({ width, height, cells }, createPixel) {
   return canvas;
 }
 
-/** beforeLoad runs before a build replaces the canvas (main.js saves an undo step there). */
-export function setupGallery(world, width, height, createPixel, beforeLoad = () => {}) {
+/**
+ * current() returns the world on screen (it is replaced when the canvas size changes).
+ * beforeLoad(width, height) runs before a build replaces the canvas: main.js saves an undo step
+ * there and switches to the build's canvas size.
+ */
+export function setupGallery(current, createPixel, beforeLoad = () => {}) {
   const postDialog = $('post-dialog');
   const galleryDialog = $('gallery-dialog');
   for (const button of document.querySelectorAll('dialog [data-close]')) button.onclick = () => button.closest('dialog').close();
-  const load = (cells) => {
-    beforeLoad();
+  const load = ({ width, height, cells }) => {
+    beforeLoad(width, height);
+    const world = current();
     cells.forEach((type, i) => world.set(i % width, Math.floor(i / width), type && createPixel(type)));
   };
 
@@ -96,11 +101,12 @@ export function setupGallery(world, width, height, createPixel, beforeLoad = () 
         showLogin(false);
       }
       message('Posting… the moderator is looking at your build.', 'wait');
+      const world = current();
       const cells = world.grid.cells.map((pixel) => pixel?.type ?? null);
       const creation = await api('/api/creations/create/', {
         title: form.get('title'),
         description: form.get('description'),
-        simulation_data: { version: 1, width, height, cells },
+        simulation_data: { version: 1, width: world.width, height: world.height, cells },
       });
       const [text, kind] = VERDICTS[creation.moderation_status] ?? VERDICTS.pending;
       message(text, kind);
@@ -137,7 +143,7 @@ export function setupGallery(world, width, height, createPixel, beforeLoad = () 
   const sharedId = new URLSearchParams(globalThis.location?.search).get('build');
   const shared = sharedId && api(`/api/creations/${encodeURIComponent(sharedId)}/`)
     .then((creation) => {
-      load(creation.simulation_data.cells);
+      load(creation.simulation_data);
       message(`Loaded "${creation.title}" from a shared link`, 'ok', 'link-message');
     })
     .catch(() => message('That shared build could not be found.', 'bad', 'link-message'));
@@ -166,7 +172,7 @@ function buildCard(creation, load, createPixel, dialog) {
   const loadButton = document.createElement('button');
   loadButton.textContent = 'Load';
   loadButton.onclick = thumb.onclick = () => {
-    load(creation.simulation_data.cells);
+    load(creation.simulation_data);
     dialog.close();
   };
   actions.append(loadButton);

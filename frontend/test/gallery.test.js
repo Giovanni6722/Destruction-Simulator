@@ -56,18 +56,24 @@ function setup({ verdict = 'approved', createResponses, search } = {}) {
     throw new Error(`Unexpected request to ${path}`);
   };
 
-  const world = {
+  const fakeWorld = () => ({
+    width: 2,
+    height: 2,
     grid: { cells: [null, { type: 'sand' }, { type: 'stone' }, null] },
     set(x, y, pixel) { this.grid.cells[y * 2 + x] = pixel; },
-  };
+  });
+  let world = fakeWorld();
   let undoSteps = 0;
-  const { shared } = setupGallery(world, 2, 2, createPixel, () => { undoSteps++; });
+  const loads = [];
+  const { shared } = setupGallery(() => world, createPixel, (width, height) => { undoSteps++; loads.push([width, height]); });
 
   return {
     page,
     posted,
-    world,
+    loads,
     shared,
+    // Like main.js when the canvas size changes: the world on screen is replaced by a blank one.
+    replaceWorld: () => { world = fakeWorld(); world.grid.cells.fill(null); },
     get undoSteps() { return undoSteps; },
     types: () => world.grid.cells.map((pixel) => pixel?.type ?? null),
     openPostDialog: () => page['post-build'].onclick(),
@@ -200,4 +206,18 @@ test('the build sent to the server is the current canvas', async () => {
     description: 'yurrr',
     simulation_data: { version: 1, width: 2, height: 2, cells: [null, 'sand', 'stone', null] },
   });
+});
+
+test('after the canvas is replaced (a size change), Post sends the new canvas, not the old one', async () => {
+  const gallery = setup();
+  gallery.replaceWorld();
+  await gallery.openPostDialog();
+  await gallery.clickPost();
+  assert.deepEqual(gallery.posted[0].simulation_data.cells, [null, null, null, null]);
+});
+
+test('loading a build tells the page the build\'s canvas size before painting it', async () => {
+  const gallery = setup({ search: '?build=lake' });
+  await gallery.shared;
+  assert.deepEqual(gallery.loads, [[2, 2]]);
 });
