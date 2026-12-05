@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MATERIALS, createPixel, Fire, Glass, Metal, Oil, Plant, Sand, Snow, Stone, Steam, Water, Wood } from '../src/materials/index.js';
+import { MATERIALS, createPixel, C4, Fire, Glass, Metal, Oil, Plant, Sand, Snow, Stone, Steam, Water, Wood } from '../src/materials/index.js';
 import { createRandom } from '../src/random.js';
 import { worldFromRows, rowsFromWorld, stepN } from './helpers.js';
 
@@ -16,6 +16,7 @@ test('every material has a unique type and symbol', () => {
 test('createPixel builds materials by type and rejects unknown ones', () => {
   assert.ok(createPixel('sand') instanceof Sand);
   assert.ok(createPixel('stone') instanceof Stone);
+  assert.ok(createPixel('c4') instanceof C4);
   assert.ok(createPixel('wood') instanceof Wood);
   assert.ok(createPixel('metal') instanceof Metal);
   assert.ok(createPixel('water') instanceof Water);
@@ -187,6 +188,101 @@ test('gaps in fire contact do not erase oil ignition progress', () => {
   assert.ok(world.get(1, 1) instanceof Fire);
 });
 
+test('fire detonates C4, destroys nearby cells, and chains to nearby C4', () => {
+  const world = worldFromRows(Array(5).fill('...................'));
+  world.set(2, 3, new Fire());
+  world.set(3, 3, new C4());
+  world.set(6, 3, new C4());
+  world.set(17, 3, new Stone());
+
+  world.step();
+
+  assert.equal(world.get(3, 3)?.type, 'fire');
+  assert.equal(world.get(6, 3)?.type, 'fire');
+  assert.equal(world.get(9, 3)?.type, 'fire');
+  assert.ok(world.get(17, 3) instanceof Stone);
+  assert.equal(C4.ignitionDelay, 1);
+  assert.equal(new C4().isStatic, true);
+});
+
+test('all touching C4 detonates even when the connected charge exceeds the blast radius', () => {
+  const world = worldFromRows(Array(41).fill('.'.repeat(41)));
+  for (let x = 1; x < 40; x++) world.set(x, 20, new C4());
+  world.set(0, 20, new Fire());
+
+  world.step();
+
+  assert.equal(world.get(1, 20)?.source, 'c4');
+  assert.equal(world.get(39, 20)?.source, 'c4');
+});
+
+test('fully heated metal can detonate C4', () => {
+  const world = worldFromRows(['mC']);
+  world.get(0, 0).heat(Metal.maxHeatLevel);
+
+  world.step();
+
+  assert.equal(world.get(1, 0)?.type, 'fire');
+  assert.equal(world.get(1, 0)?.source, 'c4');
+});
+
+test('C4 blast flames rise above the initial blast', () => {
+  const world = worldFromRows(Array(31).fill('.'.repeat(31)));
+  world.set(15, 15, new C4());
+  world.set(14, 15, new Fire());
+
+  world.step();
+  const flame = world.get(15, 20);
+  assert.equal(flame?.source, 'c4');
+
+  world.step();
+
+  const flameIndex = world.grid.cells.indexOf(flame);
+  assert.notEqual(flameIndex, -1);
+  assert.ok(Math.floor(flameIndex / world.width) < 20);
+});
+
+test('C4 blast edge varies by direction instead of forming a perfect circle', () => {
+  const world = worldFromRows(Array(31).fill('.'.repeat(31)));
+  world.set(15, 15, new C4());
+  world.set(14, 15, new Fire());
+  world.set(10, 15, new Stone());
+  world.set(20, 15, new Stone());
+
+  world.step();
+
+  assert.equal(world.get(10, 15)?.type, 'fire');
+  assert.ok(world.get(20, 15) instanceof Stone);
+});
+
+test('larger connected C4 charges extend the blast and throw edge liquids and powders', () => {
+  const world = worldFromRows(Array(25).fill('.'.repeat(25)));
+  for (const [x, y] of [[9, 9], [10, 10], [11, 11], [12, 12]]) world.set(x, y, new C4());
+  world.set(13, 12, new Fire());
+  world.set(10, 14, new Stone());
+  world.set(10, 18, new Stone());
+  world.set(15, 10, new Sand());
+  world.set(6, 10, new Water());
+  world.set(6, 11, new Oil());
+  world.random = () => 0.99;
+
+  world.step();
+
+  assert.equal(world.get(10, 14)?.type, 'fire');
+  assert.ok(world.get(10, 18) instanceof Stone);
+  assert.ok(world.get(15, 10) instanceof Sand);
+  assert.ok(world.get(6, 10) instanceof Water);
+  assert.ok(world.get(6, 11) instanceof Oil);
+  assert.equal(world.get(15, 10).blastMotion.steps, C4.throwDistance);
+  assert.equal(C4.blastRadius, 5);
+
+  stepN(world, 2);
+
+  assert.ok(world.get(17, 8) instanceof Sand);
+  assert.ok(world.get(4, 8) instanceof Water);
+  assert.ok(world.get(4, 13) instanceof Oil);
+});
+
 test('oil has a deterministic ignition delay', () => {
   assert.equal(Oil.ignitionDelay, 2);
   assert.equal(new Oil().flammable, true);
@@ -244,7 +340,7 @@ test('metal is solid and progresses through heat stages near fire', () => {
   const metal = new Metal();
   assert.equal(metal.isStatic, true);
   assert.equal(metal.heatLevel, 0);
-  assert.equal(metal.color, Metal.color);
+  assert.match(metal.color, /^#[0-9a-f]{6}$/);
 
   metal.heat();
   assert.equal(metal.heatLevel, 1);

@@ -5,9 +5,22 @@ export class Solid extends Pixel {
   static isStatic = true;
 }
 
+function updateBlastMotion(pixel, x, y, world) {
+  const motion = pixel.blastMotion;
+  if (!motion) return false;
+  if (!world.tryMove(x, y, x + motion.dx, y + motion.dy)) {
+    pixel.blastMotion = null;
+    return false;
+  }
+  motion.steps--;
+  if (motion.steps === 0) pixel.blastMotion = null;
+  return true;
+}
+
 /** Falls straight down; if blocked, slides diagonally down so it piles up. */
 export class Powder extends Pixel {
   update(x, y, world) {
+    if (updateBlastMotion(this, x, y, world)) return;
     if (world.tryMove(x, y, x, y + 1)) return;
     // Pick a random diagonal first so piles grow symmetrically.
     const dir = world.random() < 0.5 ? -1 : 1;
@@ -19,6 +32,7 @@ export class Powder extends Pixel {
 /** Falls straight down; once it hits the bottom, it will level out */
 export class Liquid extends Pixel {
   update(x, y, world) {
+    if (updateBlastMotion(this, x, y, world)) return;
     if (world.tryMove(x, y, x, y + 1)) return;
     const dir = world.random() < 0.5 ? -1 : 1;
     if (world.tryMove(x, y, x + dir, y + 1)) return;
