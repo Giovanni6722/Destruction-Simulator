@@ -28,7 +28,7 @@ export class World {
     for (let y = 0; y < this.height; y++) {
       for (let x = 0; x < this.width; x++) {
         const pixel = this.get(x, y);
-        if (pixel?.type === 'metal') {
+        if (pixel?.heatable) {
           this.metalHeatSnapshot.set(`${x},${y}`, {
             heatLevel: pixel.heatLevel,
             heatSourceDistance: pixel.heatSourceDistance,
@@ -45,7 +45,7 @@ export class World {
         const snapshot = this.metalHeatSnapshot.get(`${x},${y}`);
         if (!snapshot) continue;
         const exposed = [[0, -1], [1, 0], [0, 1], [-1, 0]]
-          .some(([dx, dy]) => this.get(x + dx, y + dy)?.type !== 'metal');
+          .some(([dx, dy]) => !this.get(x + dx, y + dy)?.heatable);
         if (exposed) {
           snapshot.coolingDepth = 1;
           coolingQueue.push([x, y, 1]);

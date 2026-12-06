@@ -21,11 +21,13 @@ function updateBlastMotion(pixel, x, y, world) {
 export class Powder extends Pixel {
   update(x, y, world) {
     if (updateBlastMotion(this, x, y, world)) return;
-    if (world.tryMove(x, y, x, y + 1)) return;
+    const gravity = this.constructor.gravityDirection ?? 1;
+    if (gravity === 0) return;
+    if (world.tryMove(x, y, x, y + gravity)) return;
     // Pick a random diagonal first so piles grow symmetrically.
     const dir = world.random() < 0.5 ? -1 : 1;
-    if (world.tryMove(x, y, x + dir, y + 1)) return;
-    world.tryMove(x, y, x - dir, y + 1);
+    if (world.tryMove(x, y, x + dir, y + gravity)) return;
+    world.tryMove(x, y, x - dir, y + gravity);
   }
 }
 
@@ -33,10 +35,11 @@ export class Powder extends Pixel {
 export class Liquid extends Pixel {
   update(x, y, world) {
     if (updateBlastMotion(this, x, y, world)) return;
-    if (world.tryMove(x, y, x, y + 1)) return;
+    const gravity = this.constructor.gravityDirection ?? 1;
+    if (gravity !== 0 && world.tryMove(x, y, x, y + gravity)) return;
     const dir = world.random() < 0.5 ? -1 : 1;
-    if (world.tryMove(x, y, x + dir, y + 1)) return;
-    if (world.tryMove(x, y, x - dir, y + 1)) return;
+    if (gravity !== 0 && world.tryMove(x, y, x + dir, y + gravity)) return;
+    if (gravity !== 0 && world.tryMove(x, y, x - dir, y + gravity)) return;
     if (world.tryMove(x, y, x + dir, y)) return;
     world.tryMove(x, y, x - dir, y);
   }
@@ -45,6 +48,7 @@ export class Liquid extends Pixel {
 /** Rises, spreads sideways when blocked, and dissipates after a finite lifetime. */
 export class Gas extends Pixel {
   static lifetime = 100;
+  static dissipates = true;
 
   constructor(lifetime) {
     super();
@@ -57,15 +61,16 @@ export class Gas extends Pixel {
 
   update(x, y, world) {
     this.age++;
-    if (this.age >= this.lifetime) {
+    if (this.constructor.dissipates !== false && this.age >= this.lifetime) {
       world.set(x, y, null);
       return;
     }
 
-    if (world.tryMove(x, y, x, y - 1)) return;
+    const gravity = this.constructor.gravityDirection ?? -1;
+    if (gravity !== 0 && world.tryMove(x, y, x, y + gravity)) return;
     const dir = world.random() < 0.5 ? -1 : 1;
-    if (world.tryMove(x, y, x + dir, y - 1)) return;
-    if (world.tryMove(x, y, x - dir, y - 1)) return;
+    if (gravity !== 0 && world.tryMove(x, y, x + dir, y + gravity)) return;
+    if (gravity !== 0 && world.tryMove(x, y, x - dir, y + gravity)) return;
     if (world.tryMove(x, y, x + dir, y)) return;
     world.tryMove(x, y, x - dir, y);
   }

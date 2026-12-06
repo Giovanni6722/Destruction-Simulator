@@ -24,6 +24,16 @@ export class Pixel {
   static isStatic = false;
   /** Whether this material can be ignited by fire. */
   static flammable = false;
+  /** Whether this material can explode when ignited. */
+  static explosive = false;
+  /** Whether this material extinguishes fire and cools adjacent metal. */
+  static extinguishing = false;
+  /** Whether this material causes adjacent metal to rust. */
+  static rusting = false;
+  /** Whether contact with a rusting material makes this material rust. */
+  static rustable = false;
+  /** Whether this material uses the metal heating and cooling behavior. */
+  static heatable = false;
   /** Number of ticks of fire contact needed for ignition. */
   static ignitionDelay = 1;
   /** Optional number of ticks a fire created from this pixel should last. */
@@ -58,6 +68,11 @@ export class Pixel {
   get density() { return this.constructor.density; }
   get isStatic() { return this.constructor.isStatic; }
   get flammable() { return this.constructor.flammable; }
+  get explosive() { return this.constructor.explosive; }
+  get extinguishing() { return this.constructor.extinguishing; }
+  get rusting() { return this.constructor.rusting; }
+  get rustable() { return this.constructor.rustable; }
+  get heatable() { return this.constructor.heatable; }
   get ignitionDelay() { return this.constructor.ignitionDelay; }
   get burnRate() { return this.constructor.burnRate; }
   get ignitionMode() { return this.constructor.ignitionMode; }

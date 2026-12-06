@@ -155,11 +155,18 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px d
 #custom-editor {
   box-sizing: border-box; inset: auto; margin: 0; padding: 0; color: var(--text); background: var(--panel);
   border: 3px solid; border-color: var(--light) var(--dark) var(--dark) var(--light); box-shadow: 0 0 0 1px #000, 6px 6px 0 rgba(0, 0, 0, 0.55);
+  overflow-y: auto;
 }
 #custom-editor h2 { display: flex; justify-content: space-between; align-items: center; }
 #custom-editor h2 button { padding: 0 7px; line-height: 1.4; }
 #custom { display: grid; gap: 8px; }
 #custom label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; font-weight: bold; text-transform: uppercase; }
+#custom fieldset { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; margin: 0; padding: 7px; border: 1px solid var(--dark); }
+#custom #gravity-options { grid-template-columns: repeat(3, 1fr); }
+#custom #custom-options { grid-template-columns: 1fr; }
+#custom fieldset legend { padding: 0 4px; color: var(--muted); font-size: 10px; font-weight: bold; text-transform: uppercase; }
+#custom fieldset label { justify-content: flex-start; font-size: 10px; }
+#custom fieldset input { flex: 0 0 auto; margin: 0; }
 #custom b { color: var(--accent-hi); }
 #custom input { flex: 1; min-width: 0; }
 input[type='color'] { height: 24px; padding: 0; background: #000; cursor: pointer; border: 2px solid; border-color: var(--dark) var(--light) var(--light) var(--dark); }

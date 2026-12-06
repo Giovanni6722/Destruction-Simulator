@@ -25,7 +25,23 @@ const canvas = $('canvas');
 const ctx = canvas.getContext('2d');
 const state = {
   material: 'sand', brush: 2, shape: 'circle', speed: 1, paused: false,
-  custom: { color: '#b84dff', behavior: 'powder', weight: 2 }, // the editor's starting values match index.html
+  custom: {
+    color: '#b84dff',
+    behavior: 'powder',
+    weight: 2,
+    ignitionDelay: 1,
+    flameLifetime: 50,
+    gravity: 'normal',
+    flammable: false,
+    ignition: false,
+    explosive: false,
+    growth: false,
+    extinguish: false,
+    rustMetal: false,
+    rustable: false,
+    dissipate: true,
+    heatable: false,
+  },
 };
 const undoStack = [];
 let stroke = null; // { id, erase, cell } while a pointer is painting
@@ -81,14 +97,38 @@ function editCustom(changes) {
   Object.assign(custom, changes);
   defineCustom(custom);
   $('materials').querySelector('[data-material="custom"]').style.setProperty('--c', custom.color);
+  $('custom-color').value = custom.color;
   for (const button of $('behaviors').children) button.setAttribute('aria-pressed', button.dataset.behavior === custom.behavior);
+  for (const input of $('gravity-options').querySelectorAll('input')) {
+    input.checked = input.dataset.gravity === custom.gravity;
+  }
+  for (const input of $('custom-options').querySelectorAll('input')) {
+    input.checked = custom[input.dataset.option];
+  }
+  $('weight').value = custom.weight;
   $('weight').disabled = custom.behavior === 'solid' || custom.behavior === 'gas'; // neither uses weight (see custom.js)
   $('weight-value').textContent = custom.weight;
+  $('ignition-delay').value = custom.ignitionDelay;
+  $('ignition-delay-value').textContent = custom.ignitionDelay;
+  $('ignition-delay').disabled = !custom.flammable && !custom.explosive;
+  $('flame-lifetime').value = custom.flameLifetime;
+  $('flame-lifetime-value').textContent = custom.flameLifetime;
+  $('flame-lifetime').disabled = !custom.flammable || custom.explosive;
   selectMaterial('custom');
 }
 $('custom-color').oninput = (e) => editCustom({ color: e.target.value });
 $('weight').oninput = (e) => editCustom({ weight: Number(e.target.value) });
+$('ignition-delay').oninput = (e) => editCustom({ ignitionDelay: Number(e.target.value) });
+$('flame-lifetime').oninput = (e) => editCustom({ flameLifetime: Number(e.target.value) });
 for (const button of $('behaviors').children) button.onclick = () => editCustom({ behavior: button.dataset.behavior });
+for (const input of $('gravity-options').querySelectorAll('input')) {
+  input.onchange = () => {
+    if (input.checked) editCustom({ gravity: input.dataset.gravity });
+  };
+}
+for (const input of $('custom-options').querySelectorAll('input')) {
+  input.onchange = () => editCustom({ [input.dataset.option]: input.checked });
+}
 
 // The editor pops up beside the sidebar, or under the Custom button when there is no room beside it (a phone).
 const EDITOR_WIDTH = 220;
