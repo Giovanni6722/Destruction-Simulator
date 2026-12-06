@@ -5,11 +5,24 @@ export class Solid extends Pixel {
   static isStatic = true;
 }
 
+function updateBlastMotion(pixel, x, y, world) {
+  const motion = pixel.blastMotion;
+  if (!motion) return false;
+  if (!world.tryMove(x, y, x + motion.dx, y + motion.dy)) {
+    pixel.blastMotion = null;
+    return false;
+  }
+  motion.steps--;
+  if (motion.steps === 0) pixel.blastMotion = null;
+  return true;
+}
+
 /** Falls straight down; if blocked, slides diagonally down so it piles up. */
 export class Powder extends Pixel {
   static windSusceptibility = 0.6;
 
   update(x, y, world) {
+    if (updateBlastMotion(this, x, y, world)) return; // a blast's launch outranks the wind
     const blown = world.blow(x, y); // null almost always, so no array is built for unblown pixels
     if (blown) [x, y] = blown; // then falls (or rises) on from where the wind left it
     if (world.tryMove(x, y, x, y + 1)) return;
@@ -25,6 +38,7 @@ export class Liquid extends Pixel {
   static windSusceptibility = 0.3;
 
   update(x, y, world) {
+    if (updateBlastMotion(this, x, y, world)) return; // a blast's launch outranks the wind
     const blown = world.blow(x, y); // null almost always, so no array is built for unblown pixels
     if (blown) [x, y] = blown; // then falls (or rises) on from where the wind left it
     if (world.tryMove(x, y, x, y + 1)) return;

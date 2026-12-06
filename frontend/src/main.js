@@ -5,7 +5,7 @@ import { defineCustom } from './custom.js';
 import { createRenderer } from './renderer.js';
 import { setupGallery } from './gallery.js';
 import { addHoverEffect } from './hover.js';
-import { shortcutFor } from './shortcuts.js';
+import { materialHotkeys, shortcutFor } from './shortcuts.js';
 
 const WIDTH = 120; // default (Medium) canvas size; the backend's creations/materials.py mirrors these two numbers
 const HEIGHT = 90;
@@ -56,6 +56,7 @@ function selectMaterial(type) {
 // One button per material in the engine's registry, so new materials appear automatically.
 // The custom element is registered first so it gets its button too (last in the list).
 defineCustom(state.custom);
+const materialHotkeyMap = materialHotkeys(Object.keys(MATERIALS));
 for (const [type, { color }] of Object.entries(MATERIALS)) {
   const button = document.createElement('button');
   const label = document.createElement('span'); // the name, so hover effects can play over it
@@ -64,7 +65,9 @@ for (const [type, { color }] of Object.entries(MATERIALS)) {
   button.append(label);
   button.style.setProperty('--c', color);
   button.dataset.material = type;
-  button.title = `${label.textContent} (${$('materials').children.length + 1})`; // its number key
+  const hotkey = materialHotkeyMap.get(type);
+  if (hotkey) button.dataset.hotkey = hotkey;
+  button.title = hotkey ? `${label.textContent} (${hotkey})` : label.textContent;
   button.setAttribute('aria-pressed', type === state.material);
   button.onclick = () => selectMaterial(type);
   addHoverEffect(button, type);
@@ -168,7 +171,9 @@ document.onkeydown = (e) => {
   e.preventDefault();
   if (e.target instanceof HTMLButtonElement) e.target.blur(); // so Space doesn't also press the focused button
   const brush = $('brush');
-  if (action.startsWith('material-')) $('materials').children[action.slice(9) - 1]?.click();
+  if (action.startsWith('material-')) {
+    $('materials').querySelector(`[data-hotkey="${action.slice(9)}"]`)?.click();
+  }
   else if (action === 'smaller' || action === 'bigger') {
     brush.value = Number(brush.value) + (action === 'bigger' ? 1 : -1);
     brush.dispatchEvent(new Event('input'));
