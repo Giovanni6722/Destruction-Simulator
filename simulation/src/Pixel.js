@@ -49,6 +49,8 @@ export class Pixel {
   static conductivity = 0.08;
   /** How much heat it takes to change this material's temperature; higher = slower to heat and cool. */
   static heatCapacity = 3;
+  /** How easily the blower's wind pushes this material, from 0 (never) to 1 (every chance it gets). */
+  static windSusceptibility = 0;
 
   constructor() {
     this._color = variedColor(
@@ -79,6 +81,7 @@ export class Pixel {
   get ignitionDirection() { return this.constructor.ignitionDirection; }
   get conductivity() { return this.constructor.conductivity; }
   get heatCapacity() { return this.constructor.heatCapacity; }
+  get windSusceptibility() { return this.constructor.windSusceptibility; }
 
 
   canDisplace(other, rising = false) 

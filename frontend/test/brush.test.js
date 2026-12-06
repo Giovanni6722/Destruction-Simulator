@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { World } from '../../simulation/src/World.js';
 import { createPixel } from '../../simulation/src/materials/index.js';
-import { ERASE, brushOffsets, brushOutline, lineCells, paintAt, paintLine } from '../src/brush.js';
+import {
+  BLOW_HOLD, BLOW_PER_CELL, BLOW_REACH, BLOW_REACH_PER_SIZE, ERASE, blowDrag, blowHold, brushOffsets, brushOutline, lineCells, paintAt,
+  paintLine,
+} from '../src/brush.js';
 
 const newWorld = () => new World(10, 10, { seed: 1 });
 const count = (world) => world.grid.cells.filter(Boolean).length;
@@ -101,4 +104,108 @@ test('the brush outline is the edge of the stamp, without its middle', () => {
   const outline = brushOutline(2, 'square'); // a 3x3 square: its 8 edge cells
   assert.equal(outline.length, 8);
   assert.ok(!outline.some(([dx, dy]) => dx === 0 && dy === 0));
+});
+
+const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-6, `${actual} ≈ ${expected}`);
+const windy = (world) => {
+  const cells = [];
+  for (let y = 0; y < world.height; y++) {
+    for (let x = 0; x < world.width; x++) {
+      const [vx, vy] = world.wind.get(x, y);
+      if (vx !== 0 || vy !== 0) cells.push([x, y, vx, vy]);
+    }
+  }
+  return cells;
+};
+
+const bigWorld = () => new World(60, 40, { seed: 1 });
+
+test('blowDrag pushes ahead of the cursor along the drag, not behind it', () => {
+  const world = bigWorld();
+  blowDrag(world, [19, 20], [20, 20], 2); // one cell right
+  const [vx, vy] = world.wind.get(25, 20);
+  assert.ok(vx > 0, 'ahead is pushed right');
+  close(vy, 0); // straight ahead has no fan
+  assert.deepEqual(world.wind.get(14, 20), [0, 0], 'behind the cursor is calm');
+});
+
+test('blowDrag reaches well past the brush', () => {
+  const world = bigWorld();
+  blowDrag(world, [9, 20], [10, 20], 1);
+  const reach = BLOW_REACH + BLOW_REACH_PER_SIZE;
+  assert.ok(world.wind.get(10 + reach, 20)[0] > 0, 'the far end of the cone has wind');
+  assert.deepEqual(world.wind.get(10 + reach + 2, 20), [0, 0], 'past the reach is calm');
+});
+
+test('blowDrag fans out away from the cursor', () => {
+  const world = bigWorld();
+  blowDrag(world, [19, 20], [20, 20], 2);
+  const [aboveX, aboveY] = world.wind.get(26, 17);
+  const [belowX, belowY] = world.wind.get(26, 23);
+  assert.ok(aboveX > 0 && aboveY < 0, 'above the path blows right and up');
+  assert.ok(belowX > 0 && belowY > 0, 'below the path blows right and down');
+});
+
+test('blowDrag is strongest next to the cursor', () => {
+  const world = bigWorld();
+  blowDrag(world, [19, 20], [20, 20], 2);
+  assert.ok(world.wind.get(21, 20)[0] > world.wind.get(30, 20)[0]);
+});
+
+test('blowDrag pushes harder the faster the pointer moved', () => {
+  const slow = bigWorld();
+  const fast = bigWorld();
+  blowDrag(slow, [19, 20], [20, 20], 2);
+  blowDrag(fast, [18, 20], [20, 20], 2);
+  close(slow.wind.get(20, 20)[0], BLOW_PER_CELL);
+  close(fast.wind.get(20, 20)[0], 2 * BLOW_PER_CELL);
+});
+
+test('blowDrag follows any drag direction', () => {
+  const world = bigWorld();
+  blowDrag(world, [30, 21], [30, 20], 2); // up
+  const [vx, vy] = world.wind.get(30, 14);
+  assert.ok(vy < 0);
+  close(vx, 0);
+  assert.deepEqual(world.wind.get(30, 26), [0, 0]);
+});
+
+test('blowDrag adds nothing when the pointer has not moved', () => {
+  const world = bigWorld();
+  blowDrag(world, [20, 20], [20, 20], 3);
+  assert.deepEqual(windy(world), []);
+  assert.equal(world.wind.active, false);
+});
+
+test('blowDrag never places or moves pixels and stays on the grid at the edge', () => {
+  const world = newWorld();
+  world.set(1, 1, createPixel('sand'));
+  blowDrag(world, [1, 0], [0, 0], 3); // blowing left, off the grid
+  blowDrag(world, [8, 9], [9, 9], 3); // blowing right, off the grid
+  assert.equal(count(world), 1);
+  assert.ok(windy(world).length > 0);
+});
+
+test('blowDrag counts moves smaller than a cell', () => {
+  const world = bigWorld();
+  blowDrag(world, [20.2, 20.5], [20.5, 20.5], 2); // 0.3 of a cell, inside one cell
+  close(world.wind.get(20, 20)[0], 0.3 * BLOW_PER_CELL);
+  assert.ok(world.wind.get(25, 20)[0] > 0);
+});
+
+test('blowDrag returns the direction it blew in, or null when the pointer has not moved', () => {
+  const world = bigWorld();
+  const [ux, uy] = blowDrag(world, [20, 20], [23, 24], 2);
+  close(ux, 0.6);
+  close(uy, 0.8);
+  assert.equal(blowDrag(world, [20, 20], [20, 20], 2), null);
+});
+
+test('blowHold keeps blowing in the last direction with the pointer still', () => {
+  const world = bigWorld();
+  blowHold(world, [20, 20], [0, -1], 2); // up
+  close(world.wind.get(20, 20)[1], -BLOW_HOLD);
+  assert.ok(world.wind.get(20, 14)[1] < 0, 'the cone reaches ahead');
+  blowHold(world, [20, 20], [0, -1], 2);
+  close(world.wind.get(20, 20)[1], -2 * BLOW_HOLD); // every frame held adds more
 });
