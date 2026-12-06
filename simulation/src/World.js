@@ -136,28 +136,46 @@ export class World {
   }
 
   /**
-   * Lets the wind at (x, y) push the pixel there one cell. Called by the movable categories in place
-   * of their usual movement, so a blown pixel still burns, melts or ages as normal that tick.
-   * The chance of a push is the wind's strength times the pixel's windSusceptibility. The step
-   * follows the wind's direction: a wind of (1, 0) always steps right, and (0.7, -0.7) mostly steps
-   * up-right. With no wind here it uses no random numbers, so calm worlds behave exactly as before.
-   * @returns {boolean} whether the pixel was pushed
+   * Lets the wind at (x, y) push the pixel there. Called by the movable categories just before their
+   * usual movement, which then carries on from wherever the pixel was blown to: blown sand still falls,
+   * so it flies in an arc, and a blown pixel still burns, melts or ages as normal that tick.
+   *
+   * The pixel takes strength * windSusceptibility steps, rounded up or down at random (so 2.4 is 2
+   * steps, or 3 steps 40% of the time). Each step is one cell the way the wind points: a wind of (1, 0)
+   * always steps right, and (0.7, -0.7) mostly steps up-right. A step with a sideways part that's
+   * blocked hops up and over instead (one cell up, one cell downwind), so a pile erodes from the top
+   * rather than its windward face staying stuck. It stops early when that's blocked too. With no
+   * wind here it uses no random numbers, so calm worlds behave exactly as before.
+   * @returns {[number, number] | null} where the pixel ended up, or null if it didn't move
    */
   blow(x, y) {
-    if (!this.wind.active) return false;
+    if (!this.wind.active) return null;
     const [vx, vy] = this.wind.get(x, y);
-    if (vx === 0 && vy === 0) return false;
+    if (vx === 0 && vy === 0) return null;
     const pixel = this.grid.get(x, y);
-    if (!pixel || pixel.isStatic || !pixel.windSusceptibility) return false;
+    if (!pixel || pixel.isStatic || !pixel.windSusceptibility) return null;
     const strength = Math.hypot(vx, vy);
-    if (this.random() >= strength * pixel.windSusceptibility) return false;
-    let dx = this.random() < Math.abs(vx) / strength ? Math.sign(vx) : 0;
-    let dy = this.random() < Math.abs(vy) / strength ? Math.sign(vy) : 0;
-    if (dx === 0 && dy === 0) {
-      // Neither axis came up: step along the stronger one.
-      if (Math.abs(vx) >= Math.abs(vy)) dx = Math.sign(vx);
-      else dy = Math.sign(vy);
+    const push = strength * pixel.windSusceptibility;
+    let steps = Math.floor(push);
+    if (this.random() < push - steps) steps++;
+    let moved = false;
+    for (let i = 0; i < steps; i++) {
+      let dx = this.random() < Math.abs(vx) / strength ? Math.sign(vx) : 0;
+      let dy = this.random() < Math.abs(vy) / strength ? Math.sign(vy) : 0;
+      if (dx === 0 && dy === 0) {
+        // Neither axis came up: step along the stronger one.
+        if (Math.abs(vx) >= Math.abs(vy)) dx = Math.sign(vx);
+        else dy = Math.sign(vy);
+      }
+      if (!this.tryMove(x, y, x + dx, y + dy)) {
+        if (dx === 0 || dy === -1) break; // no sideways part, or already the hop
+        dy = -1;
+        if (!this.tryMove(x, y, x + dx, y + dy)) break;
+      }
+      x += dx;
+      y += dy;
+      moved = true;
     }
-    return this.tryMove(x, y, x + dx, y + dy);
+    return moved ? [x, y] : null;
   }
 }

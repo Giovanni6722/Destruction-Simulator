@@ -3,16 +3,16 @@
  *
  * Each cell holds a vector (vx, vy) in cells per tick; positive x is right and positive y is down,
  * like the grid. The wind belongs to the air, not to pixels, so it stays put when pixels move.
- * Every tick it fades, so a gust dies out a fraction of a second after the blower stops.
+ * Every tick it fades, so a gust dies out a second or two after the blower stops.
  *
  * When no cell has any wind, `active` is false and step() does nothing, so the field costs nothing
  * while the blower isn't being used.
  */
 
-/** Fraction of its strength a cell's wind keeps each tick. */
-export const WIND_DECAY = 0.85;
-/** Strongest wind a cell can hold; pushes beyond this are scaled down to it. */
-export const MAX_WIND = 1;
+/** Fraction of its strength a cell's wind keeps each tick: a gust lasts about 1.5 seconds. */
+export const WIND_DECAY = 0.95;
+/** Strongest wind a cell can hold, in cells per tick; pushes beyond this are scaled down to it. */
+export const MAX_WIND = 4;
 /** Wind weaker than this is set to zero, so a gust ends instead of fading forever. */
 export const MIN_WIND = 0.01;
 

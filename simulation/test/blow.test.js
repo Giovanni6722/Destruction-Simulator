@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MATERIALS } from '../src/materials/index.js';
 import { createRandom } from '../src/random.js';
+import { MAX_WIND } from '../src/Wind.js';
 import { worldFromRows, rowsFromWorld } from './helpers.js';
 
 /** Fills every cell with the same push. */
@@ -62,18 +63,46 @@ test('an upward gust can lift sand against gravity', () => {
   assert.ok(y < 18, `sand rose to y=${y}`);
 });
 
-test('a pixel is pushed at most one cell per tick, whichever way the scan runs', () => {
-  for (const dir of [1, -1]) {
-    const world = worldFromRows(['......s......', '#############']);
-    const sand = world.get(6, 0);
-    for (let tick = 0; tick < 2; tick++) {
+test('a strong gust carries a pixel several cells in one tick, but no farther than the wind allows', () => {
+  const most = Math.ceil(MAX_WIND * MATERIALS.sand.windSusceptibility) + 1; // + 1 for sliding off a ledge
+  let farthest = 0;
+  for (const dir of [1, -1]) { // both ways, since the scan alternates direction
+    const world = worldFromRows(['..........s..........', '#####################'], 3);
+    const sand = world.get(10, 0);
+    for (let tick = 0; tick < 3; tick++) {
       const [before] = find(world, sand);
-      gust(world, dir, 0);
+      gust(world, dir * MAX_WIND, 0);
       world.step();
-      const [after] = find(world, sand);
-      assert.ok(Math.abs(after - before) <= 1, `moved ${after - before} cells in one tick`);
+      const moved = Math.abs(find(world, sand)[0] - before);
+      assert.ok(moved <= most, `moved ${moved} cells in one tick`);
+      farthest = Math.max(farthest, moved);
     }
   }
+  assert.ok(farthest >= 2, 'a full gust moves sand more than one cell per tick');
+});
+
+test('blown sand still falls, so it flies in an arc', () => {
+  const rows = Array.from({ length: 12 }, () => '.'.repeat(30));
+  rows[0] = 's' + '.'.repeat(29);
+  const world = worldFromRows(rows);
+  const sand = world.get(0, 0);
+  gust(world, MAX_WIND, 0);
+  world.step();
+  const [x, y] = find(world, sand);
+  assert.ok(x >= 2, `blown right to x=${x}`);
+  assert.equal(y, 1, 'and fell one cell the same tick');
+});
+
+test('blown sand hops over a low obstacle instead of stopping at it', () => {
+  const world = worldFromRows([
+    '........',
+    's#......',
+    '########',
+  ]);
+  const sand = world.get(0, 1);
+  blowN(world, 4, MAX_WIND, 0);
+  const [x] = find(world, sand);
+  assert.ok(x > 1, `sand got past the stone to x=${x}`);
 });
 
 test('wind never moves solids', () => {
@@ -104,16 +133,16 @@ test('a blown gas still ages', () => {
 test('blow uses no random numbers where there is no wind', () => {
   const world = worldFromRows(['s', '#'], 7);
   world.wind.add(0, 0, 0, 0); // a zero push, so the field stays calm
-  assert.equal(world.blow(0, 0), false);
+  assert.equal(world.blow(0, 0), null);
   world.wind.add(0, 1, 1, 0); // wind elsewhere only
-  assert.equal(world.blow(0, 0), false);
+  assert.equal(world.blow(0, 0), null);
   assert.equal(world.random(), createRandom(7)(), 'the sequence is untouched');
 });
 
 test('wind fades away after the blower stops', () => {
   const world = worldFromRows(['....', '....']);
   gust(world, 1, 0);
-  for (let i = 0; i < 100 && world.wind.active; i++) world.step();
+  for (let i = 0; i < 1000 && world.wind.active; i++) world.step();
   assert.equal(world.wind.active, false);
 });
 

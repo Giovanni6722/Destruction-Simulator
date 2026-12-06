@@ -54,7 +54,7 @@ test('step fades wind by WIND_DECAY', () => {
 test('a gust fades to exactly zero and the field turns inactive', () => {
   const wind = new WindField(3, 3);
   wind.add(1, 1, MAX_WIND, 0);
-  for (let i = 0; i < 100 && wind.active; i++) wind.step();
+  for (let i = 0; i < 1000 && wind.active; i++) wind.step();
   assert.equal(wind.active, false);
   assert.deepEqual(wind.get(1, 1), [0, 0]);
 });

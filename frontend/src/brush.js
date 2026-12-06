@@ -4,10 +4,19 @@ import { createPixel } from '../../simulation/src/materials/index.js';
 export const ERASE = 'erase';
 /** Pseudo-material that blows wind in the drag direction instead of placing a pixel. */
 export const BLOW = 'blow';
-/** Wind added per cell the pointer moved since its last event: faster drags push harder. */
-export const BLOW_PER_CELL = 0.25;
-/** Fraction of the push left at the edge of the stamp; the middle gets all of it. */
-export const BLOW_EDGE = 0.5;
+/** Wind (cells per tick) added per cell the pointer moved since its last event: faster drags push harder. */
+export const BLOW_PER_CELL = 1;
+/** Wind added every frame while the button is held, in the last drag direction, even with the pointer still. */
+export const BLOW_HOLD = 0.5;
+/** How far ahead of the cursor the blower reaches: BLOW_REACH cells, plus BLOW_REACH_PER_SIZE per brush size. */
+export const BLOW_REACH = 20;
+export const BLOW_REACH_PER_SIZE = 5;
+/** How fast the cone widens: cells of half-width gained per cell ahead of the cursor. */
+export const BLOW_SPREAD = 0.6;
+/** How much the wind fans out away from the cursor, on top of the drag direction (0 = straight ahead only). */
+export const BLOW_FAN = 0.5;
+/** Fraction of the push left at the far end of the cone; next to the cursor it gets all of it. */
+export const BLOW_EDGE = 0.3;
 
 // The star and trapezoid are drawn by hand for brush sizes 2 to 5 ('#' is a painted cell): this few
 // cells is too coarse for a formula, which gives lopsided, ragged stamps. Each stamp is centered on the cursor.
@@ -118,37 +127,61 @@ export function paintLine(world, [x0, y0], [x1, y1], material, size, shape = 'ci
 }
 
 /**
- * Blows wind along a drag from one cell to another, across the brush stamp at every cell of the line.
- * The push points the way the pointer moved, and its strength grows with how far it moved since the
- * last event (BLOW_PER_CELL per cell), so faster drags push harder. A pointer that hasn't moved adds
- * nothing. Each cell is pushed once per call, by the stamp cell nearest its middle: full strength
- * in the middle, fading to BLOW_EDGE at the edge. The world's wind field caps the total.
+ * Blows wind away from the cell (x, y), like a leaf blower pointed along the unit direction (ux, uy).
+ *
+ * The wind fills a cone that starts at the cursor (as wide as the brush) and opens out ahead of it,
+ * BLOW_REACH + BLOW_REACH_PER_SIZE * size cells long. Each cell is pushed along the direction, fanned
+ * outward away from the cursor by BLOW_FAN, so things scatter off to the sides of the cone's path too.
+ * The push is `push` next to the cursor and fades to BLOW_EDGE of it at the far end. The world's wind
+ * field caps the total.
  */
-export function blowLine(world, [x0, y0], [x1, y1], size, shape = 'circle') {
+export function blowCone(world, [x1, y1], [ux, uy], push, size) {
+  if (push <= 0) return;
+  const radius = size - 1; // the brush's own radius (see brushOffsets)
+  const reach = BLOW_REACH + BLOW_REACH_PER_SIZE * size;
+  const box = Math.ceil(reach + radius + reach * BLOW_SPREAD) + 1;
+  for (let y = Math.max(0, y1 - box); y <= Math.min(world.height - 1, y1 + box); y++) {
+    for (let x = Math.max(0, x1 - box); x <= Math.min(world.width - 1, x1 + box); x++) {
+      const rx = x - x1;
+      const ry = y - y1;
+      const along = rx * ux + ry * uy; // distance ahead of the cursor
+      const side = Math.abs(rx * uy - ry * ux); // distance off the cone's middle line
+      if (along < -radius || along > reach) continue;
+      if (side > radius + Math.max(0, along) * BLOW_SPREAD + 0.5) continue;
+      // The direction, fanned out away from the cursor.
+      const r = Math.hypot(rx, ry);
+      let wx = ux + (r === 0 ? 0 : (BLOW_FAN * rx) / r);
+      let wy = uy + (r === 0 ? 0 : (BLOW_FAN * ry) / r);
+      const length = Math.hypot(wx, wy);
+      if (length === 0) continue;
+      const share = 1 - (1 - BLOW_EDGE) * (Math.max(0, along) / reach);
+      wx *= (push * share) / length;
+      wy *= (push * share) / length;
+      world.wind.add(x, y, wx, wy);
+    }
+  }
+}
+
+/**
+ * Blows for one pointer move, from one point to another. Points are in cells but fractional, so moves
+ * smaller than a cell still count. The cone is aimed the way the pointer moved, at the cell it moved
+ * to, with a push of the distance times BLOW_PER_CELL: faster drags push harder.
+ * @returns {[number, number] | null} the unit direction it blew in (for blowHold), or null if the
+ *   pointer didn't move
+ */
+export function blowDrag(world, [x0, y0], [x1, y1], size) {
   const dx = x1 - x0;
   const dy = y1 - y0;
   const distance = Math.hypot(dx, dy);
-  if (distance === 0) return;
-  const push = distance * BLOW_PER_CELL;
-  const offsets = brushOffsets(size, shape);
-  const radius = Math.max(...offsets.map(([ox, oy]) => Math.hypot(ox, oy)));
-  // Strongest share of the push reaching each cell, so overlapping stamps don't stack up.
-  const shares = new Map();
-  for (const [cx, cy] of lineCells(x0, y0, x1, y1)) {
-    for (const [ox, oy] of offsets) {
-      const x = cx + ox;
-      const y = cy + oy;
-      if (!world.grid.inBounds(x, y)) continue;
-      const share = radius === 0 ? 1 : 1 - (1 - BLOW_EDGE) * (Math.hypot(ox, oy) / radius);
-      const key = y * world.width + x;
-      if (share > (shares.get(key) ?? 0)) shares.set(key, share);
-    }
-  }
-  for (const [key, share] of shares) {
-    const x = key % world.width;
-    const y = (key - x) / world.width;
-    world.wind.add(x, y, (dx / distance) * push * share, (dy / distance) * push * share);
-  }
+  if (distance === 0) return null;
+  const direction = [dx / distance, dy / distance];
+  blowCone(world, [Math.floor(x1), Math.floor(y1)], direction, distance * BLOW_PER_CELL, size);
+  return direction;
+}
+
+/** Keeps blowing from a cell in a direction (from blowDrag) while the button is held: BLOW_HOLD per call. */
+export function blowHold(world, cell, direction, size) {
+  blowCone(world, cell, direction, BLOW_HOLD, size);
 }
 
 /** The edge cells of a stamp (an uncovered side), drawn as the brush outline under the cursor. */
