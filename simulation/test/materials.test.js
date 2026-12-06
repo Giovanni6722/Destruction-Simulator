@@ -228,18 +228,82 @@ test('fully heated metal can detonate C4', () => {
 
 test('C4 blast flames rise above the initial blast', () => {
   const world = worldFromRows(Array(31).fill('.'.repeat(31)));
-  world.set(15, 15, new C4());
-  world.set(14, 15, new Fire());
-
-  world.step();
-  const flame = world.get(15, 20);
-  assert.equal(flame?.source, 'c4');
+  const flame = new Fire(Fire.lifetime, 'c4');
+  flame.blastWave = { dx: 0, dy: -1, steps: C4.flameRiseSteps };
+  world.set(15, 20, flame);
 
   world.step();
 
-  const flameIndex = world.grid.cells.indexOf(flame);
-  assert.notEqual(flameIndex, -1);
-  assert.ok(Math.floor(flameIndex / world.width) < 20);
+  assert.equal(world.get(15, 19), flame);
+});
+
+test('C4 flames move around obstructions without shortening their normal lifetime', () => {
+  const escapingWorld = worldFromRows(Array(9).fill('.........'));
+  escapingWorld.random = () => 0.99;
+  const escapingFlame = new Fire(Fire.lifetime, 'c4');
+  escapingFlame.blastWave = { dx: 0, dy: -1, steps: C4.flameRiseSteps };
+  escapingWorld.set(5, 5, escapingFlame);
+  escapingWorld.set(5, 4, new Stone());
+  escapingWorld.set(6, 4, new Stone());
+
+  escapingWorld.step();
+
+  assert.equal(escapingWorld.get(4, 4), escapingFlame);
+  assert.equal(escapingFlame.blastWave.steps, C4.flameRiseSteps - 1);
+
+  escapingWorld.step();
+
+  assert.equal(escapingWorld.get(4, 3), escapingFlame);
+  escapingFlame.blastWave = null;
+  escapingWorld.set(4, 2, new Stone());
+  escapingWorld.set(5, 2, new Stone());
+
+  escapingWorld.step();
+
+  assert.equal(escapingWorld.get(3, 2), escapingFlame);
+
+  const trappedWorld = worldFromRows(Array(9).fill('.........'));
+  const trappedFlame = new Fire(Fire.lifetime, 'c4');
+  trappedFlame.blastWave = { dx: 0, dy: -1, steps: C4.flameRiseSteps };
+  trappedWorld.set(4, 4, trappedFlame);
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx !== 0 || dy !== 0) trappedWorld.set(4 + dx, 4 + dy, new Stone());
+    }
+  }
+
+  trappedWorld.step();
+
+  assert.equal(trappedWorld.get(4, 4), trappedFlame);
+  assert.equal(trappedFlame.age, 1);
+});
+
+test('C4 plume spreads past a ceiling edge without shortening its lifetime', () => {
+  const world = worldFromRows(Array(35).fill('.'.repeat(35)));
+  world.random = () => 0.99;
+  for (let x = 5; x < 30; x++) world.set(x, 10, new Stone());
+  world.set(15, 17, new C4());
+  world.set(14, 17, new Fire());
+
+  world.step();
+
+  const initialFlames = world.grid.cells.filter((pixel) => pixel?.source === 'c4');
+  const initialXs = initialFlames.map((pixel) => world.grid.cells.indexOf(pixel) % world.width);
+  const minX = Math.min(...initialXs);
+  const maxX = Math.max(...initialXs);
+  stepN(world, 8);
+
+  const flames = world.grid.cells
+    .map((pixel, index) => pixel?.source === 'c4' ? { x: index % world.width, pixel } : null)
+    .filter((flame) => flame !== null);
+  assert.equal(flames.length, initialFlames.length);
+  assert.ok(flames.some(({ x }) => x < minX || x > maxX));
+
+  stepN(world, Fire.lifetime - 9);
+  assert.equal(world.grid.cells.filter((pixel) => pixel?.source === 'c4').length, initialFlames.length);
+
+  world.step();
+  assert.equal(world.grid.cells.filter((pixel) => pixel?.source === 'c4').length, 0);
 });
 
 test('C4 blast edge varies by direction instead of forming a perfect circle', () => {
@@ -260,27 +324,93 @@ test('larger connected C4 charges extend the blast and throw edge liquids and po
   for (const [x, y] of [[9, 9], [10, 10], [11, 11], [12, 12]]) world.set(x, y, new C4());
   world.set(13, 12, new Fire());
   world.set(10, 14, new Stone());
-  world.set(10, 18, new Stone());
-  world.set(15, 10, new Sand());
-  world.set(6, 10, new Water());
-  world.set(6, 11, new Oil());
+  world.set(10, 21, new Stone());
+  const sand = new Sand();
+  const water = new Water();
+  const oil = new Oil();
+  world.set(15, 10, sand);
+  world.set(5, 10, water);
+  world.set(5, 11, oil);
   world.random = () => 0.99;
 
   world.step();
 
   assert.equal(world.get(10, 14)?.type, 'fire');
-  assert.ok(world.get(10, 18) instanceof Stone);
-  assert.ok(world.get(15, 10) instanceof Sand);
-  assert.ok(world.get(6, 10) instanceof Water);
-  assert.ok(world.get(6, 11) instanceof Oil);
-  assert.equal(world.get(15, 10).blastMotion.steps, C4.throwDistance);
+  assert.ok(world.get(10, 21) instanceof Stone);
+  assert.equal(world.get(15, 10), sand);
+  assert.equal(world.get(5, 10), water);
+  assert.equal(world.get(5, 11), oil);
+  assert.equal(sand.blastMotion.steps, C4.throwDistance);
+  assert.equal(water.blastMotion.steps, C4.throwDistance);
+  assert.equal(oil.blastMotion.steps, C4.throwDistance);
   assert.equal(C4.blastRadius, 5);
 
   stepN(world, 2);
 
-  assert.ok(world.get(17, 8) instanceof Sand);
-  assert.ok(world.get(4, 8) instanceof Water);
-  assert.ok(world.get(4, 13) instanceof Oil);
+  const positionOf = (pixel) => {
+    const index = world.grid.cells.indexOf(pixel);
+    return { x: index % world.width, y: Math.floor(index / world.width) };
+  };
+  assert.ok(positionOf(sand).x > 15);
+  assert.ok(positionOf(water).x < 5);
+  assert.ok(positionOf(oil).x < 5);
+});
+
+test('long strip C4 blasts follow the strip without filling the whole screen', () => {
+  const world = worldFromRows(Array(100).fill('.'.repeat(130)));
+  for (let x = 15; x < 115; x++) {
+    world.set(x, 50, new C4());
+    world.set(x, 51, new Stone());
+  }
+  world.set(14, 50, new Fire());
+  world.set(0, 50, new Stone());
+  world.set(64, 10, new Stone());
+
+  world.step();
+
+  const destroyedStones = Array.from({ length: 100 }, (_, index) => world.get(index + 15, 51))
+    .filter((pixel) => pixel?.type === 'fire').length;
+  assert.ok(destroyedStones > 80);
+  assert.ok(world.get(0, 50) instanceof Stone);
+  assert.ok(world.get(64, 10) instanceof Stone);
+});
+
+test('L-shaped C4 blast follows both arms instead of its centroid', () => {
+  const world = worldFromRows(Array(100).fill('.'.repeat(100)));
+  for (let i = 20; i < 60; i++) {
+    world.set(i, 20, new C4());
+    world.set(20, i, new C4());
+  }
+  world.set(19, 20, new Fire());
+  world.set(56, 24, new Stone());
+  world.set(56, 44, new Stone());
+  world.set(85, 85, new Stone());
+
+  world.step();
+
+  assert.equal(world.get(56, 24)?.type, 'fire');
+  assert.ok(world.get(56, 44) instanceof Stone);
+  assert.ok(world.get(85, 85) instanceof Stone);
+});
+
+test('ring-shaped C4 blast follows the ring and leaves its center intact', () => {
+  const world = worldFromRows(Array(100).fill('.'.repeat(100)));
+  for (let i = 20; i <= 80; i++) {
+    world.set(i, 20, new C4());
+    world.set(i, 80, new C4());
+    world.set(20, i, new C4());
+    world.set(80, i, new C4());
+  }
+  world.set(19, 20, new Fire());
+  world.set(50, 24, new Stone());
+  world.set(50, 50, new Stone());
+  world.set(50, 0, new Stone());
+
+  world.step();
+
+  assert.equal(world.get(50, 24)?.type, 'fire');
+  assert.ok(world.get(50, 50) instanceof Stone);
+  assert.ok(world.get(50, 0) instanceof Stone);
 });
 
 test('oil has a deterministic ignition delay', () => {
