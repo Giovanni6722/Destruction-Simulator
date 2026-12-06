@@ -3,20 +3,25 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Sandbox Physics</title>
+    <title>Destruction Simulator</title>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
     <main>
-      <h1>Sandbox Physics</h1>
+      <header class="banner">
+        <h1>Destruction Simulator</h1>
+      </header>
       <div class="layout">
         <aside class="sidebar" aria-label="Drawing tools">
-          <section>
+          <section class="panel">
             <h2>Elements</h2>
             <div id="materials" role="group" aria-label="Material"></div>
           </section>
-          <label class="brush-size">Brush size <input id="brush" type="range" min="1" max="5" value="2" /></label>
-          <section>
+          <section class="panel">
+            <h2><label for="brush">Brush size</label></h2>
+            <div><input id="brush" type="range" min="1" max="5" value="2" /></div>
+          </section>
+          <section class="panel">
             <h2>Shape</h2>
             <div id="shapes" role="group" aria-label="Brush shape">
               <button type="button" data-shape="circle" aria-label="Circle" title="Circle" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /></svg></button>
@@ -26,30 +31,99 @@
               <button type="button" data-shape="trapezoid" aria-label="Trapezoid" title="Trapezoid" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10l5 16H2z" /></svg></button>
             </div>
           </section>
+          <section class="panel">
+            <h2>Canvas size</h2>
+            <div id="sizes" role="group" aria-label="Canvas size"></div>
+          </section>
         </aside>
         <div class="workspace">
-          <div class="toolbar">
-            <label>
-              Speed
-              <select id="speed">
-                <option value="0.25">¼×</option>
-                <option value="1" selected>1×</option>
-                <option value="2">2×</option>
-                <option value="4">4×</option>
-              </select>
-            </label>
-            <button id="pause">Pause</button>
-            <button id="step" disabled>Step</button>
-            <button id="undo" disabled>Undo</button>
-            <button id="erase" aria-pressed="false">Erase</button>
-            <button id="clear">Clear</button>
+          <section class="panel">
+            <h2>Controls</h2>
+            <div class="toolbar">
+              <label>
+                Speed
+                <select id="speed">
+                  <option value="0.25">¼×</option>
+                  <option value="1" selected>1×</option>
+                  <option value="2">2×</option>
+                  <option value="4">4×</option>
+                </select>
+              </label>
+              <button id="pause" title="Pause (Space)">Pause</button>
+              <button id="step" disabled>Step</button>
+              <button id="undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
+              <button id="erase" title="Erase (E)" aria-pressed="false">Erase</button>
+              <button id="clear">Clear</button>
+              <button id="post-build" class="gold">Post Build</button>
+              <button id="browse-builds">Browse Builds</button>
+              <button id="save-picture" title="Download the canvas as a PNG">Save Picture</button>
+              <button id="show-shortcuts" title="Keyboard shortcuts">Shortcuts</button>
+            </div>
+          </section>
+          <div class="screen">
+            <canvas id="canvas" width="120" height="90" role="img" aria-label="Physics sandbox: drag to paint, right-click and drag to erase"></canvas>
           </div>
-          <p id="stats" class="note"></p>
-          <canvas id="canvas" width="120" height="90" role="img" aria-label="Physics sandbox: drag to paint, right-click and drag to erase"></canvas>
-          <p class="note">Drag to paint · right-click and drag to erase · hold still to keep pouring</p>
+          <footer class="statusbar">
+            <p class="note">Drag to paint · right-click and drag to erase · hold still to keep pouring</p>
+            <p id="link-message" class="message" role="status" aria-live="polite"></p>
+            <p id="stats" class="note"></p>
+          </footer>
         </div>
       </div>
     </main>
+    <div id="custom-editor" class="panel" popover role="dialog" aria-label="Custom element">
+      <h2>Custom element <button type="button" popovertarget="custom-editor" popovertargetaction="hide" aria-label="Close">×</button></h2>
+      <div id="custom">
+        <label>Color <input id="custom-color" type="color" value="#b84dff" /></label>
+        <div id="behaviors" role="group" aria-label="Custom element behavior">
+          <button type="button" data-behavior="solid" aria-pressed="false">Solid</button>
+          <button type="button" data-behavior="powder" aria-pressed="true">Powder</button>
+          <button type="button" data-behavior="liquid" aria-pressed="false">Liquid</button>
+          <button type="button" data-behavior="gas" aria-pressed="false">Gas</button>
+        </div>
+        <label>Weight <b id="weight-value">2</b> <input id="weight" type="range" min="0.5" max="10" step="0.5" value="2" /></label>
+      </div>
+    </div>
+    <dialog id="post-dialog" class="panel" aria-labelledby="post-heading">
+      <h2 id="post-heading">Post your build</h2>
+      <form id="post-form">
+        <fieldset id="login-fields" hidden disabled>
+          <legend>Log in to post (or make an account)</legend>
+          <label>Username <input name="username" autocomplete="username" required /></label>
+          <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
+          <label>Email (new accounts only) <input name="email" type="email" autocomplete="email" /></label>
+          <button type="submit" id="register">Register &amp; post</button>
+        </fieldset>
+        <label>Title <input name="title" maxlength="100" required /></label>
+        <label>Description <textarea name="description" rows="3" maxlength="500"></textarea></label>
+        <p id="post-message" class="message" role="status" aria-live="polite"></p>
+        <div class="toolbar">
+          <button type="submit" id="post-submit" class="gold">Post</button>
+          <button type="button" id="post-share" hidden>Copy link</button>
+          <button type="button" data-close>Close</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="gallery-dialog" class="panel" aria-labelledby="gallery-heading">
+      <h2 id="gallery-heading">Builds gallery</h2>
+      <div>
+        <ul id="gallery-list"></ul>
+        <button type="button" data-close>Close</button>
+      </div>
+    </dialog>
+    <dialog id="shortcuts-dialog" class="panel" aria-labelledby="shortcuts-heading">
+      <h2 id="shortcuts-heading">Keyboard shortcuts</h2>
+      <div>
+        <table>
+          <tr><td><kbd>Space</kbd></td><td>Pause / resume</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>Z</kbd></td><td>Undo</td></tr>
+          <tr><td><kbd>E</kbd></td><td>Erase</td></tr>
+          <tr><td><kbd>1</kbd> – <kbd>9</kbd></td><td>Pick an element, in list order</td></tr>
+          <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Smaller / bigger brush</td></tr>
+        </table>
+        <button type="button" data-close>Close</button>
+      </div>
+    </dialog>
     <script type="module" src="src/main.js"></script>
   </body>
 </html>

@@ -1,5 +1,6 @@
 import { Grid } from './Grid.js';
 import { createRandom } from './random.js';
+import { HeatField } from './Heat.js';
 
 export class World {
   constructor(width, height, { seed = Date.now() } = {}) {
@@ -7,6 +8,7 @@ export class World {
     this.tick = 0;
     this.random = createRandom(seed);
     this.plantComponents = new Map();
+    this.heat = new HeatField(width, height);
     // Set by tryMove when it displaces a pixel that hasn't updated this tick.
     this.displacedPending = false;
   }
@@ -22,6 +24,71 @@ export class World {
   step() {
     this.tick++;
     this.plantComponents.clear();
+    this.metalHeatSnapshot = new Map();
+    for (let y = 0; y < this.height; y++) {
+      for (let x = 0; x < this.width; x++) {
+        const pixel = this.get(x, y);
+        if (pixel?.type === 'metal') {
+          this.metalHeatSnapshot.set(`${x},${y}`, {
+            heatLevel: pixel.heatLevel,
+            heatSourceDistance: pixel.heatSourceDistance,
+            heatSourceTick: pixel.heatSourceTick,
+            activeHeatDistance: 0,
+            coolingDepth: 0,
+          });
+        }
+      }
+    }
+    const coolingQueue = [];
+    for (let y = 0; y < this.height; y++) {
+      for (let x = 0; x < this.width; x++) {
+        const snapshot = this.metalHeatSnapshot.get(`${x},${y}`);
+        if (!snapshot) continue;
+        const exposed = [[0, -1], [1, 0], [0, 1], [-1, 0]]
+          .some(([dx, dy]) => this.get(x + dx, y + dy)?.type !== 'metal');
+        if (exposed) {
+          snapshot.coolingDepth = 1;
+          coolingQueue.push([x, y, 1]);
+        }
+      }
+    }
+    for (let queueIndex = 0; queueIndex < coolingQueue.length; queueIndex++) {
+      const [x, y, distance] = coolingQueue[queueIndex];
+      for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+        const neighborX = x + dx;
+        const neighborY = y + dy;
+        const snapshot = this.metalHeatSnapshot.get(`${neighborX},${neighborY}`);
+        if (!snapshot || snapshot.coolingDepth !== 0) continue;
+        snapshot.coolingDepth = distance + 1;
+        coolingQueue.push([neighborX, neighborY, distance + 1]);
+      }
+    }
+    const metalQueue = [];
+    for (let y = 0; y < this.height; y++) {
+      for (let x = 0; x < this.width; x++) {
+        if (this.get(x, y)?.type !== 'fire') continue;
+        for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+          const metalX = x + dx;
+          const metalY = y + dy;
+          const snapshot = this.metalHeatSnapshot.get(`${metalX},${metalY}`);
+          if (!snapshot) continue;
+          snapshot.activeHeatDistance = 1;
+          metalQueue.push([metalX, metalY, 1]);
+        }
+      }
+    }
+    for (let queueIndex = 0; queueIndex < metalQueue.length; queueIndex++) {
+      const [x, y, distance] = metalQueue[queueIndex];
+      for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+        const neighborX = x + dx;
+        const neighborY = y + dy;
+        const snapshot = this.metalHeatSnapshot.get(`${neighborX},${neighborY}`);
+        if (!snapshot || snapshot.activeHeatDistance !== 0) continue;
+        snapshot.activeHeatDistance = distance + 1;
+        metalQueue.push([neighborX, neighborY, distance + 1]);
+      }
+    }
+    this.heat.step(this.grid);
     do {
       this.displacedPending = false;
       this.scan();
@@ -60,6 +127,7 @@ export class World {
     if (!pixel.canDisplace(other, ty < y)) return false;
     if (other && other.lastUpdatedTick !== this.tick) this.displacedPending = true;
     this.grid.swap(x, y, tx, ty);
+    this.heat.swap(x, y, tx, ty); // a pixel carries its temperature with it
     return true;
   }
 }

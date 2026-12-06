@@ -1,11 +1,224 @@
 import { Solid, Powder, Liquid, Gas, Fire as FireCategory } from './categories.js';
-import { Pixel } from '../Pixel.js';
 
 export class Stone extends Solid {
   static type = 'stone';
   static symbol = '#';
   static color = '#7a7a7a';
   static density = 100;
+  static conductivity = 0.03;
+  static heatCapacity = 5;
+}
+
+export class Wood extends Solid {
+  static type = 'wood';
+  static symbol = 'd';
+  static color = '#8b5a2b';
+  static density = 100;
+  static conductivity = 0.03;
+  static heatCapacity = 4;
+  static flammable = true;
+  static ignitionDelay = 8;
+  static ignitionMode = 'focused';
+  static ignitionDirection = 'down';
+  static burnRate = 80;
+  static flameLifetime = 12;
+  static flameChance = 0.55;
+  static flameBursts = 2;
+  static flameBurstInterval = 4;
+
+  constructor() {
+    super();
+    this.flameBurstCooldown = 0;
+  }
+}
+
+export class Metal extends Solid {
+  static type = 'metal';
+  static symbol = 'm';
+  static color = '#a3a3a3';
+  static density = 100;
+  static conductivity = 0.2;
+  static heatCapacity = 2;
+  static maxHeatLevel = 3;
+  static rustThreshold = 60;
+  static directHeatTicks = 4;
+  static spreadHeatTicks = 8;
+  static naturalCoolTicks = 60;
+  static waterCoolTicks = 24;
+  static boilTicks = 8;
+
+  constructor() {
+    super();
+    this.heatLevel = 0;
+    this.rustTicks = 0;
+    this.heatTicks = 0;
+    this.coolTicks = 0;
+    this.heatSourceDistance = 0;
+    this.heatSourceTick = -1;
+    this.boilTicks = 0;
+  }
+
+  get color() {
+    if (this.heatLevel >= 3) return '#ff1a1a';
+    if (this.heatLevel === 2) return '#ef5a32';
+    if (this.heatLevel === 1) return '#c97a45';
+    if (this.rustTicks >= Metal.rustThreshold * 3) return '#7a3f20';
+    if (this.rustTicks >= Metal.rustThreshold * 2) return '#955a32';
+    if (this.rustTicks >= Metal.rustThreshold) return '#ad7a52';
+    return this._color;
+  }
+
+  get isHot() { return this.heatLevel >= Metal.maxHeatLevel; }
+
+  heat(amount = 1) {
+    this.heatLevel = Math.min(Metal.maxHeatLevel, this.heatLevel + amount);
+  }
+
+  cool(amount = 1) {
+    this.heatLevel = Math.max(0, this.heatLevel - amount);
+    this.heatTicks = 0;
+    if (this.heatLevel === 0) {
+      this.heatSourceDistance = 0;
+      this.heatSourceTick = -1;
+    }
+  }
+
+  receiveHeat(world, amount = 1, heatSourceDistance = 1) {
+    if (this.heatLevel >= Metal.maxHeatLevel) {
+      this.heatSourceDistance = heatSourceDistance;
+      this.heatSourceTick = world.tick;
+      return;
+    }
+    this.heatTicks += amount;
+    if (this.heatTicks < Metal.directHeatTicks) return;
+    this.heat();
+    this.heatSourceDistance = heatSourceDistance;
+    this.heatSourceTick = world.tick;
+    this.heatTicks = 0;
+  }
+
+  update(x, y, world) {
+    const neighbors = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+    let inWater = false;
+    let hasHeatSource = false;
+
+    for (const [dx, dy] of neighbors) {
+      if (world.get(x + dx, y + dy)?.type === 'water') {
+        inWater = true;
+        break;
+      }
+    }
+
+    if (inWater) {
+      for (const [dx, dy] of neighbors) {
+        const neighbor = world.get(x + dx, y + dy);
+        if (neighbor?.type === 'fire') {
+          hasHeatSource = true;
+          this.receiveHeat(world);
+          break;
+        }
+      }
+
+      if (!hasHeatSource) {
+        this.coolTicks++;
+        if (this.coolTicks >= Metal.waterCoolTicks) {
+          this.cool(1);
+          this.coolTicks = 0;
+          this.heatTicks = 0;
+        }
+      } else {
+        this.coolTicks = 0;
+      }
+      this.rustTicks++;
+
+      if (this.heatLevel >= 2) {
+        this.boilTicks++;
+        if (this.boilTicks >= Metal.boilTicks) {
+          const waterNeighbors = neighbors
+            .map(([dx, dy]) => ({ x: x + dx, y: y + dy }))
+            .filter(({ x: waterX, y: waterY }) => world.get(waterX, waterY)?.type === 'water');
+          if (waterNeighbors.length > 0) {
+            const target = waterNeighbors[Math.floor(world.random() * waterNeighbors.length)];
+            world.set(target.x, target.y, new Steam());
+          }
+          this.boilTicks = 0;
+        }
+      } else {
+        this.boilTicks = 0;
+      }
+    } else {
+      for (const [dx, dy] of neighbors) {
+        const neighbor = world.get(x + dx, y + dy);
+        if (neighbor?.type === 'fire') {
+          hasHeatSource = true;
+          this.receiveHeat(world);
+          break;
+        }
+      }
+    }
+
+    const activeDistance = world.metalHeatSnapshot?.get(`${x},${y}`)?.activeHeatDistance ?? 0;
+    if (!inWater && activeDistance > 0) hasHeatSource = true;
+
+    if (this.heatLevel < Metal.maxHeatLevel) {
+      for (const [dx, dy] of neighbors) {
+        const neighbor = world.get(x + dx, y + dy);
+        if (neighbor?.type !== 'metal') continue;
+        const neighborSnapshot = world.metalHeatSnapshot?.get(`${x + dx},${y + dy}`);
+        const snapshotLevel = neighborSnapshot?.heatLevel ?? neighbor.heatLevel;
+        const neighborDistance = neighborSnapshot?.activeHeatDistance ?? 0;
+        const selfDistance = activeDistance;
+        if (snapshotLevel <= this.heatLevel) continue;
+        if (neighborDistance === 0) continue;
+        if (neighborDistance >= selfDistance) continue;
+        this.heatTicks++;
+        if (this.heatTicks >= Metal.spreadHeatTicks) {
+          this.heat();
+          this.heatSourceDistance = neighborDistance === 0 ? 0 : neighborDistance + 1;
+          this.heatSourceTick = world.tick;
+          hasHeatSource = true;
+          this.heatTicks = 0;
+        }
+        break;
+      }
+    }
+
+    if (!inWater && this.heatLevel > 0 && hasHeatSource) {
+      this.coolTicks = 0;
+    } else if (!inWater && this.heatLevel > 0) {
+      this.coolTicks++;
+      const coolingDepth = world.metalHeatSnapshot?.get(`${x},${y}`)?.coolingDepth ?? 1;
+      const coolingDelay = Metal.naturalCoolTicks * coolingDepth;
+      if (this.coolTicks >= coolingDelay) {
+        this.cool();
+        this.coolTicks = 0;
+      }
+    }
+
+    if (!this.isHot) return;
+
+    for (const [dx, dy] of neighbors) {
+      const target = world.get(x + dx, y + dy);
+      if (!target?.flammable || target.type === 'metal') continue;
+      if (target.lastIgnitionTick !== world.tick) {
+        target.ignitionTicks++;
+        target.lastIgnitionTick = world.tick;
+      }
+      if (target.ignitionTicks >= target.ignitionDelay) {
+        world.set(x + dx, y + dy, new Fire(target.burnRate ?? Fire.lifetime));
+      }
+    }
+  }
+}
+
+/** Fire and fully heated metal touching a cell; each one adds to sand's melting. */
+function heatSourcesAround(x, y, world) {
+  let sources = 0;
+  for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+    const neighbor = world.get(x + dx, y + dy);
+    if (neighbor?.type === 'fire' || (neighbor?.type === 'metal' && neighbor.isHot)) sources++;
+  }
+  return sources;
 }
 
 export class Sand extends Powder {
@@ -13,6 +226,129 @@ export class Sand extends Powder {
   static symbol = 's';
   static color = '#e2c275';
   static density = 3;
+  static conductivity = 0.08;
+  static heatCapacity = 3;
+  /** Ticks of heat (each touching fire or hot metal, plus each tick hotter than meltTemperature) to melt. */
+  static meltTicks = 20;
+  /** Sand this hot (in an oven, or soaked in heat) melts even without touching fire. */
+  static meltTemperature = 200;
+
+  constructor() {
+    super();
+    // Like oil's ignition progress, gaps in heat contact don't erase it.
+    this.meltProgress = 0;
+  }
+
+  update(x, y, world) {
+    this.meltProgress += heatSourcesAround(x, y, world);
+    if (world.heat.get(x, y) >= Sand.meltTemperature) this.meltProgress++;
+    if (this.meltProgress >= Sand.meltTicks) {
+      world.set(x, y, new Glass(Glass.maxTemperature));
+      return;
+    }
+    super.update(x, y, world);
+  }
+}
+
+/** A powder that melts into water the moment it touches anything hot, or sits in warm air. */
+export class Snow extends Powder {
+  static type = 'snow';
+  static symbol = 'n';
+  static color = '#f1f5f9';
+  static density = 0.9;
+  static conductivity = 0.08;
+  static heatCapacity = 3;
+  /** Snow in air (or on a surface) this warm melts. */
+  static meltTemperature = 40;
+  /** Heat used up melting one snow cell, so snow cools what it lands on. */
+  static meltHeat = 30;
+  /** Ticks of heat (each hot neighbor, plus each tick in warm air) before it melts. */
+  static meltTicks = 12;
+
+  constructor() {
+    super();
+    // Like sand, gaps in heat contact don't erase it.
+    this.meltProgress = 0;
+  }
+
+  update(x, y, world) {
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const neighbor = world.get(x + dx, y + dy);
+      if (neighbor?.type === 'fire' || neighbor?.heatLevel > 0 || neighbor?.isMolten === true) this.meltProgress++;
+    }
+    if (world.heat.get(x, y) >= Snow.meltTemperature) this.meltProgress++;
+    if (this.meltProgress >= Snow.meltTicks) {
+      world.heat.add(x, y, -Snow.meltHeat);
+      world.set(x, y, new Water(Water.meltChillTicks));
+      return;
+    }
+    super.update(x, y, world);
+  }
+}
+
+/**
+ * Clear solid when cold. While its temperature is at or above meltPoint it is molten: with nothing under
+ * it, it falls like anything else, but it spreads like a thick, slow liquid (only on some ticks), so it
+ * gradually levels out or fills whatever shape holds it, then sets as a solid in that shape once it cools.
+ *
+ * Its temperature comes from the world's heat field (Heat.js): fire, hot metal and hot air warm it, heat
+ * spreads through connected glass, and it cools by losing heat to whatever surrounds it.
+ */
+export class Glass extends Solid {
+  static type = 'glass';
+  static symbol = 'g';
+  static color = '#cfeaf2';
+  static density = 4;
+  static colorVariationChance = 0;
+  static conductivity = 1.5;
+  static heatCapacity = 16;
+  /** Temperature of glass fresh from melted sand, and the hottest glass gets. */
+  static maxTemperature = 350;
+  /** Molten at or above this temperature, solid below it. */
+  static meltPoint = 100;
+  /** Chance per tick that molten glass spreads, from just molten to fully hot. Water spreads every tick. */
+  static minFlowChance = 0.03;
+  static maxFlowChance = 0.1;
+  /** Chance a molten glass cell that can't fall diagonally spreads sideways that tick; lower = thicker. */
+  static spreadChance = 0.5;
+
+  constructor(temperature = 0) {
+    super();
+    if (!Number.isFinite(temperature) || temperature < 0) {
+      throw new RangeError('Glass temperature must be a non-negative number');
+    }
+    this.temperature = this.clampTemperature(temperature);
+  }
+
+  clampTemperature(temperature) { return Math.min(temperature, Glass.maxTemperature); }
+
+  get isMolten() { return this.temperature >= Glass.meltPoint; }
+  // Cold glass is a solid that nothing can move; molten glass can flow and be pushed.
+  get isStatic() { return !this.isMolten; }
+
+  get color() {
+    if (!this.isMolten) return this._color;
+    const heat = (this.temperature - Glass.meltPoint) / (Glass.maxTemperature - Glass.meltPoint);
+    if (heat > 0.66) return '#ffd27a';
+    if (heat > 0.33) return '#ffa04d';
+    return '#e2703a';
+  }
+
+  update(x, y, world) {
+    if (!this.isMolten) return;
+    // Unsupported molten glass falls at full speed instead of hanging in the air.
+    if (world.tryMove(x, y, x, y + 1)) return;
+
+    const heat = (this.temperature - Glass.meltPoint) / (Glass.maxTemperature - Glass.meltPoint);
+    const flowChance = Glass.minFlowChance + (Glass.maxFlowChance - Glass.minFlowChance) * heat;
+    if (world.random() >= flowChance) return;
+    const dir = world.random() < 0.5 ? -1 : 1;
+    if (world.tryMove(x, y, x + dir, y + 1)) return;
+    if (world.tryMove(x, y, x - dir, y + 1)) return;
+    if (world.random() >= Glass.spreadChance) return;
+    if (world.tryMove(x, y, x + dir, y)) return;
+    world.tryMove(x, y, x - dir, y);
+  }
 }
 
 export class Water extends Liquid {
@@ -20,13 +356,45 @@ export class Water extends Liquid {
   static symbol = 'w';
   static color = '#3b82f6';
   static density = 1;
+  static conductivity = 0.12;
+  static heatCapacity = 2;
+  /** Water this hot can boil into steam (in an oven, or against molten glass). */
+  static boilTemperature = 100;
+  static boilChance = 0.05;
+  /** Heat used up turning one water cell into steam. */
+  static boilHeat = 120;
+  /** Ticks that fresh meltwater from snow stays ice-cold: fire touching it goes out instead of boiling it. */
+  static meltChillTicks = 30;
+
+  constructor(chill = 0) {
+    super();
+    this.chill = chill;
+  }
+
+  // Packed snow is close to waterproof: meltwater runs over it and off its slopes instead of sinking in.
+  canDisplace(other, rising = false) {
+    if (other?.type === 'snow') return false;
+    return super.canDisplace(other, rising);
+  }
+
+  update(x, y, world) {
+    if (this.chill > 0) this.chill--;
+    else if (world.heat.get(x, y) >= Water.boilTemperature && world.random() < Water.boilChance) {
+      world.heat.add(x, y, -Water.boilHeat);
+      world.set(x, y, new Steam());
+      return;
+    }
+    super.update(x, y, world);
+  }
 }
 
-export class Plant extends Pixel {
+export class Plant extends Solid {
   static type = 'plant';
   static symbol = 'p';
   static color = '#22c55e';
   static density = 2;
+  static conductivity = 0.05;
+  static heatCapacity = 3;
   static flammable = true;
   static ignitionDelay = 2;
   static ignitionMode = 'focused';
@@ -153,6 +521,8 @@ export class Steam extends Gas {
   static symbol = 'v';
   static color = '#cbd5e1';
   static density = 0;
+  static conductivity = 0.2;
+  static heatCapacity = 1;
   static lifetime = 100;
 }
 
@@ -161,7 +531,14 @@ export class Fire extends FireCategory {
   static symbol = 'f';
   static color = '#f97316';
   static density = 0;
+  static conductivity = 0.2;
+  static heatCapacity = 1;
   static lifetime = 50;
+
+  constructor(lifetime, source = null) {
+    super(lifetime);
+    this.source = source;
+  }
 
   canDisplace(other, rising = false) {
     if (other?.flammable) return false;
@@ -170,12 +547,14 @@ export class Fire extends FireCategory {
 
   update(x, y, world) {
     const neighbors = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+
     for (const [dx, dy] of neighbors) {
       const waterX = x + dx;
       const waterY = y + dy;
-      if (world.get(waterX, waterY)?.type !== 'water') continue;
+      const water = world.get(waterX, waterY);
+      if (water?.type !== 'water') continue;
 
-      world.set(waterX, waterY, new Steam());
+      if (water.chill === 0) world.set(waterX, waterY, new Steam());
       world.set(x, y, null);
       return;
     }
@@ -192,6 +571,27 @@ export class Fire extends FireCategory {
     if (fuels.length === 0) {
       super.update(x, y, world);
       return;
+    }
+
+    for (const target of fuels) {
+      const { fuel } = target;
+      if (fuel.type !== 'wood') continue;
+      const flameLifetime = fuel.constructor.flameLifetime;
+      const flameChance = fuel.constructor.flameChance;
+      if (fuel.flameBurstCooldown > 0) {
+        fuel.flameBurstCooldown--;
+        continue;
+      }
+      if (world.random() >= flameChance) continue;
+
+      const emptyNeighbors = neighbors
+        .map(([dx, dy]) => ({ x: target.x + dx, y: target.y + dy }))
+        .filter(({ x: flameX, y: flameY }) => world.isEmpty(flameX, flameY));
+      if (emptyNeighbors.length === 0) continue;
+
+      const flameCell = emptyNeighbors[Math.floor(world.random() * emptyNeighbors.length)];
+      world.set(flameCell.x, flameCell.y, new Fire(flameLifetime, 'wood'));
+      fuel.flameBurstCooldown = fuel.constructor.flameBurstInterval;
     }
 
     for (const target of fuels.filter(({ fuel }) => fuel.ignitionMode !== 'focused')) {
@@ -211,7 +611,14 @@ export class Fire extends FireCategory {
       return;
     }
 
-    const target = focusedFuels[Math.floor(world.random() * focusedFuels.length)];
+    let candidates = focusedFuels;
+    const directionalFuels = focusedFuels.filter(({ fuel }) => fuel.ignitionDirection === 'down');
+    if (directionalFuels.length > 0) {
+      const below = directionalFuels.filter(({ y: fuelY }) => fuelY === y + 1);
+      const sideways = directionalFuels.filter(({ y: fuelY }) => fuelY === y);
+      candidates = below.length > 0 ? below : (sideways.length > 0 ? sideways : directionalFuels);
+    }
+    const target = candidates[Math.floor(world.random() * candidates.length)];
     const { fuel } = target;
     if (fuel.lastIgnitionTick !== world.tick) {
       fuel.ignitionTicks++;
@@ -222,14 +629,19 @@ export class Fire extends FireCategory {
       return;
     }
 
-    // Keep heating the selected fuel until it catches, rather than igniting a wall at once.
+    // Keep heating focused fuel, while short-lived flames produced by wood can still rise.
+    if (this.source === 'wood') super.update(x, y, world);
   }
 }
 
 /** Every placeable material, keyed by type. New materials must be added here. */
 export const MATERIALS = {
   stone: Stone,
+  wood: Wood,
+  metal: Metal,
   sand: Sand,
+  snow: Snow,
+  glass: Glass,
   water: Water,
   plant: Plant,
   oil: Oil,
