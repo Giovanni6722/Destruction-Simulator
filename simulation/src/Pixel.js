@@ -70,6 +70,7 @@ export class Pixel {
   {
     if (other === null) return true;
     if (other.isStatic) return false;
+    if (this.blastMotion && other.type === 'fire') return true;
     return rising ? other.density > this.density : other.density < this.density;
   }
 
