@@ -10,7 +10,8 @@ export class Powder extends Pixel {
   static windSusceptibility = 0.6;
 
   update(x, y, world) {
-    [x, y] = world.blow(x, y) ?? [x, y]; // then falls (or rises) on from where the wind left it
+    const blown = world.blow(x, y); // null almost always, so no array is built for unblown pixels
+    if (blown) [x, y] = blown; // then falls (or rises) on from where the wind left it
     if (world.tryMove(x, y, x, y + 1)) return;
     // Pick a random diagonal first so piles grow symmetrically.
     const dir = world.random() < 0.5 ? -1 : 1;
@@ -24,7 +25,8 @@ export class Liquid extends Pixel {
   static windSusceptibility = 0.3;
 
   update(x, y, world) {
-    [x, y] = world.blow(x, y) ?? [x, y]; // then falls (or rises) on from where the wind left it
+    const blown = world.blow(x, y); // null almost always, so no array is built for unblown pixels
+    if (blown) [x, y] = blown; // then falls (or rises) on from where the wind left it
     if (world.tryMove(x, y, x, y + 1)) return;
     const dir = world.random() < 0.5 ? -1 : 1;
     if (world.tryMove(x, y, x + dir, y + 1)) return;
@@ -55,7 +57,8 @@ export class Gas extends Pixel {
       return;
     }
 
-    [x, y] = world.blow(x, y) ?? [x, y]; // then falls (or rises) on from where the wind left it
+    const blown = world.blow(x, y); // null almost always, so no array is built for unblown pixels
+    if (blown) [x, y] = blown; // then falls (or rises) on from where the wind left it
     if (world.tryMove(x, y, x, y - 1)) return;
     const dir = world.random() < 0.5 ? -1 : 1;
     if (world.tryMove(x, y, x + dir, y - 1)) return;
