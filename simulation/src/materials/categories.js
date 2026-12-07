@@ -17,6 +17,14 @@ function updateBlastMotion(pixel, x, y, world) {
   return true;
 }
 
+function isResting(pixel, x, ty, rising, world) {
+  const { width, height, cells } = world.grid;
+  if (ty < 0 || ty >= height) return true;
+  const row = ty * width;
+  const leftBlocked = x === 0 || !pixel.canDisplace(cells[row + x - 1], rising);
+  return leftBlocked && (x + 1 >= width || !pixel.canDisplace(cells[row + x + 1], rising));
+}
+
 /** Falls straight down; if blocked, slides diagonally down so it piles up. */
 export class Powder extends Pixel {
   static windSusceptibility = 0.6;
@@ -28,6 +36,7 @@ export class Powder extends Pixel {
     const gravity = this.constructor.gravityDirection ?? 1;
     if (gravity === 0) return;
     if (world.tryMove(x, y, x, y + gravity)) return;
+    if (!blown && isResting(this, x, y + gravity, gravity < 0, world)) return;
     // Pick a random diagonal first so piles grow symmetrically.
     const dir = world.random() < 0.5 ? -1 : 1;
     if (world.tryMove(x, y, x + dir, y + gravity)) return;

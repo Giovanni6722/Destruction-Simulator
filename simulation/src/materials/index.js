@@ -362,12 +362,18 @@ export class Metal extends Solid {
 
 /** Fire and fully heated metal touching a cell; each one adds to sand's melting. */
 function heatSourcesAround(x, y, world) {
+  const { width, height, cells } = world.grid;
+  const i = y * width + x;
   let sources = 0;
-  for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
-    const neighbor = world.get(x + dx, y + dy);
-    if (neighbor?.type === 'fire' || (neighbor?.type === 'metal' && neighbor.isHot)) sources++;
-  }
+  if (y > 0 && isHeatSource(cells[i - width])) sources++;
+  if (x + 1 < width && isHeatSource(cells[i + 1])) sources++;
+  if (y + 1 < height && isHeatSource(cells[i + width])) sources++;
+  if (x > 0 && isHeatSource(cells[i - 1])) sources++;
   return sources;
+}
+
+function isHeatSource(pixel) {
+  return pixel !== null && (pixel.type === 'fire' || (pixel.type === 'metal' && pixel.isHot));
 }
 
 export class Sand extends Powder {
