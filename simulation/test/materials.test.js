@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MATERIALS, createPixel, C4, Fire, Glass, Lava, Metal, Oil, Plant, Sand, Snow, Stone, Steam, Water, Wood } from '../src/materials/index.js';
+import { MATERIALS, createPixel, Acid, C4, Fire, Glass, Lava, Metal, Oil, Plant, Sand, Snow, Stone, Steam, Water, Wood } from '../src/materials/index.js';
 import { createRandom } from '../src/random.js';
 import { worldFromRows, rowsFromWorld, stepN } from './helpers.js';
 
@@ -19,6 +19,7 @@ test('createPixel builds materials by type and rejects unknown ones', () => {
   assert.ok(createPixel('c4') instanceof C4);
   assert.ok(createPixel('wood') instanceof Wood);
   assert.ok(createPixel('metal') instanceof Metal);
+  assert.ok(createPixel('acid') instanceof Acid);
   assert.ok(createPixel('water') instanceof Water);
   assert.ok(createPixel('oil') instanceof Oil);
   assert.ok(createPixel('lava') instanceof Lava);
@@ -72,6 +73,53 @@ test('water falls and spreads across a floor', () => {
   const world = worldFromRows(['..w..', '..w..', '..w..', '.....', '#####']);
   stepN(world, 30);
   assert.deepEqual(rowsFromWorld(world), ['.....', '.....', '.....', '.www.', '#####']);
+});
+
+test('acid dissolves wood faster than stone', () => {
+  const woodWorld = worldFromRows(['ad']);
+  const wood = woodWorld.get(1, 0);
+  stepN(woodWorld, Wood.acidResistance - 1);
+  assert.equal(woodWorld.grid.cells.includes(wood), true);
+  woodWorld.step();
+  assert.equal(woodWorld.grid.cells.includes(wood), false);
+
+  const stoneWorld = worldFromRows(['a#']);
+  const stone = stoneWorld.get(1, 0);
+  stepN(stoneWorld, Wood.acidResistance);
+  assert.equal(stoneWorld.grid.cells.includes(stone), true);
+  stepN(stoneWorld, Stone.acidResistance - Wood.acidResistance);
+  assert.equal(stoneWorld.grid.cells.includes(stone), false);
+});
+
+test('acid cannot dissolve glass', () => {
+  const world = worldFromRows(['ag']);
+  const glass = world.get(1, 0);
+  assert.equal(glass.acidResistance, Number.POSITIVE_INFINITY);
+  stepN(world, 400);
+  assert.equal(world.get(1, 0), glass);
+});
+
+test('acid does not rust metal, and rusty metal has lower acid resistance', () => {
+  const world = worldFromRows(['am']);
+  const metal = world.get(1, 0);
+  stepN(world, Metal.rustThreshold * 3);
+  assert.equal(metal.rustTicks, 0);
+  assert.equal(metal.acidProgress, 0);
+  assert.equal(world.grid.cells.includes(metal), true);
+
+  metal.rustTicks = Metal.rustThreshold;
+  const firstRustStageResistance = metal.acidResistance;
+  metal.rustTicks = Metal.rustThreshold * 2;
+  const secondRustStageResistance = metal.acidResistance;
+  metal.rustTicks = Metal.rustThreshold * 3;
+  metal.acidProgress = 0;
+  const fullyRustyResistance = metal.acidResistance;
+  assert.ok(firstRustStageResistance > secondRustStageResistance);
+  assert.ok(secondRustStageResistance > fullyRustyResistance);
+  stepN(world, fullyRustyResistance - 1);
+  assert.equal(world.grid.cells.includes(metal), true);
+  world.step();
+  assert.equal(world.grid.cells.includes(metal), false);
 });
 
 test('lava flows like a liquid', () => {

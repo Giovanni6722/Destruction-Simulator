@@ -184,6 +184,7 @@ export class Stone extends Solid {
   static symbol = '#';
   static color = '#7a7a7a';
   static density = 100;
+  static acidResistance = 240;
   static conductivity = 0.03;
   static heatCapacity = 5;
 }
@@ -193,6 +194,7 @@ export class C4 extends Solid {
   static symbol = 'C';
   static color = '#b91c1c';
   static density = 100;
+  static acidResistance = 90;
   static conductivity = 0.03;
   static heatCapacity = 4;
   static explosive = true;
@@ -216,6 +218,7 @@ export class Wood extends Solid {
   static symbol = 'd';
   static color = '#8b5a2b';
   static density = 100;
+  static acidResistance = 120;
   static conductivity = 0.03;
   static heatCapacity = 4;
   static flammable = true;
@@ -264,6 +267,7 @@ export class Metal extends Solid {
   static heatCapacity = 2;
   static maxHeatLevel = 3;
   static rustThreshold = 60;
+  static acidResistanceByRustStage = [Number.POSITIVE_INFINITY, 240, 120, 60];
   static directHeatTicks = 4;
   static spreadHeatTicks = 8;
   static naturalCoolTicks = 60;
@@ -283,6 +287,11 @@ export class Metal extends Solid {
     if (this.rustTicks >= Metal.rustThreshold * 2) return '#955a32';
     if (this.rustTicks >= Metal.rustThreshold) return '#ad7a52';
     return this._color;
+  }
+
+  get acidResistance() {
+    const rustStage = Math.min(3, Math.floor(this.rustTicks / Metal.rustThreshold));
+    return Metal.acidResistanceByRustStage[rustStage];
   }
 
   get isHot() { return this.heatLevel >= Metal.maxHeatLevel; }
@@ -446,6 +455,7 @@ export class Sand extends Powder {
   static symbol = 's';
   static color = '#e2c275';
   static density = 3;
+  static acidResistance = 45;
   static conductivity = 0.08;
   static heatCapacity = 3;
   /** Ticks of heat (each touching fire or hot metal, plus each tick hotter than meltTemperature) to melt. */
@@ -476,6 +486,7 @@ export class Snow extends Powder {
   static symbol = 'n';
   static color = '#f1f5f9';
   static density = 0.9;
+  static acidResistance = 20;
   static conductivity = 0.08;
   static heatCapacity = 3;
   /** Snow in air (or on a surface) this warm melts. */
@@ -521,6 +532,7 @@ export class Glass extends Solid {
   static color = '#cfeaf2';
   static density = 4;
   static colorVariationChance = 0;
+  static acidResistance = Number.POSITIVE_INFINITY;
   static conductivity = 1.5;
   static heatCapacity = 16;
   /** Temperature of glass fresh from melted sand, and the hottest glass gets. */
@@ -577,6 +589,7 @@ export class Water extends Liquid {
   static symbol = 'w';
   static color = '#3b82f6';
   static density = 1;
+  static acidResistance = 60;
   static extinguishing = true;
   static conductivity = 0.12;
   static heatCapacity = 2;
@@ -616,6 +629,7 @@ export class Plant extends Solid {
   static symbol = 'p';
   static color = '#22c55e';
   static density = 2;
+  static acidResistance = 30;
   static conductivity = 0.05;
   static heatCapacity = 3;
   static flammable = true;
@@ -730,6 +744,7 @@ export class Oil extends Liquid {
   static symbol = 'o';
   static color = '#a16207';
   static density = 0.5;
+  static acidResistance = 60;
   static flammable = true;
   static ignitionDelay = 2;
 
@@ -744,6 +759,7 @@ export class Lava extends Liquid {
   static symbol = 'l';
   static color = '#f97316';
   static density = 4;
+  static acidResistance = 300;
   static conductivity = 0.2;
   static heatCapacity = 4;
 
@@ -769,6 +785,7 @@ export class Steam extends Gas {
   static symbol = 'v';
   static color = '#cbd5e1';
   static density = 0;
+  static acidResistance = 20;
   static conductivity = 0.2;
   static heatCapacity = 1;
   static lifetime = 100;
@@ -779,6 +796,7 @@ export class Fire extends FireCategory {
   static symbol = 'f';
   static color = '#f97316';
   static density = 0;
+  static acidResistance = 10;
   static conductivity = 0.2;
   static heatCapacity = 1;
   static lifetime = 50;
@@ -883,6 +901,34 @@ export class Fire extends FireCategory {
   }
 }
 
+function updateAcidContact(x, y, world) {
+  for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+    const targetX = x + dx;
+    const targetY = y + dy;
+    const target = world.get(targetX, targetY);
+    if (!target || target.type === 'acid' || !Number.isFinite(target.acidResistance)) continue;
+    if (target.lastAcidTick === world.tick) continue;
+
+    target.lastAcidTick = world.tick;
+    target.acidProgress++;
+    if (target.acidProgress >= target.acidResistance) world.set(targetX, targetY, null);
+    return;
+  }
+}
+
+export class Acid extends Liquid {
+  static type = 'acid';
+  static symbol = 'a';
+  static color = '#84cc16';
+  static density = 1.2;
+  static acidResistance = Number.POSITIVE_INFINITY;
+
+  update(x, y, world) {
+    updateAcidContact(x, y, world);
+    super.update(x, y, world);
+  }
+}
+
 /** Every placeable material, keyed by type. New materials must be added here. */
 export const MATERIALS = {
   stone: Stone,
@@ -898,6 +944,7 @@ export const MATERIALS = {
   lava: Lava,
   steam: Steam,
   fire: Fire,
+  acid: Acid,
 };
 
 export function createPixel(type, ...args) {
