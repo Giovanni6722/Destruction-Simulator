@@ -68,7 +68,7 @@ export class World {
     const metalQueue = [];
     for (let y = 0; y < this.height; y++) {
       for (let x = 0; x < this.width; x++) {
-        if (this.get(x, y)?.type !== 'fire') continue;
+        if (this.get(x, y)?.type !== 'fire' && this.get(x, y)?.type !== 'lava') continue;
         for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
           const metalX = x + dx;
           const metalY = y + dy;

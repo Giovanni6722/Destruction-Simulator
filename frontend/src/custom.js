@@ -6,6 +6,7 @@ import {
   MATERIALS,
   Metal,
   Plant,
+  updateAcidContact,
   updateRustProgress,
 } from '../../simulation/src/materials/index.js';
 
@@ -33,6 +34,9 @@ export function defineCustom({
   extinguish = false,
   rustMetal = false,
   rustable = false,
+  acidDissolvable = true,
+  acidCorrosive = false,
+  acidResistance = 120,
   dissipate = true,
   heatable = false,
 }) {
@@ -52,6 +56,8 @@ export function defineCustom({
     static extinguishing = extinguish;
     static rusting = rustMetal;
     static rustable = rustable;
+    static acidResistance = acidDissolvable ? acidResistance : Number.POSITIVE_INFINITY;
+    static acidCorrosive = acidCorrosive;
     static dissipates = dissipate;
     static heatable = heatable;
     static ignition = ignition;
@@ -119,6 +125,7 @@ export function defineCustom({
     }
 
     update(x, y, world) {
+      if (this.constructor.acidCorrosive) updateAcidContact(x, y, world);
       if (this.heatable) Metal.prototype.update.call(this, x, y, world);
       else updateRustProgress(this, x, y, world);
       if (this.constructor.growth) Plant.prototype.update.call(this, x, y, world);
