@@ -102,28 +102,35 @@ export function vineColor(world, x, y, seed) {
   return VINE.strands[(x + y) & 3];
 }
 
+const WATER_SHADES = Array.from({ length: 4 * SEA_DEPTH + 1 }, (_, blend) => {
+  const base = gradient(SEA, blend / 4 / SEA_DEPTH);
+  return [base, mix(base, WAVE, 0.4), mix(base, SEA[2], 0.45), mix(base, SEA[4], 0.35)];
+});
+
+function waterDepth(world, column, y, depths) {
+  if (depths) return depths[y * world.width + column];
+  let depth = 0;
+  while (depth < SEA_DEPTH && typeAt(world, column, y - depth - 1) === 'water') depth++;
+  return depth;
+}
+
 /**
  * Water is aqua at the surface and darkens to navy with depth, crossed by light wave streaks
  * that drift sideways over time (frame).
  */
 export function waterColor(world, x, y, frame, depths = null) {
-  const depthAt = (column) => { // water cells stacked above (column, y)
-    if (depths) return depths[y * world.width + column];
-    let depth = 0;
-    while (depth < SEA_DEPTH && typeAt(world, column, y - depth - 1) === 'water') depth++;
-    return depth;
-  };
-  const depth = depthAt(x);
+  const depth = waterDepth(world, x, y, depths);
   if (depth === 0) return SEA[0]; // the surface line
   // Blend with the neighboring columns so an uneven surface doesn't leave vertical stripes.
-  const side = (dx) => (typeAt(world, x + dx, y) === 'water' ? depthAt(x + dx) : depth);
-  const base = gradient(SEA, (side(-1) + 2 * depth + side(1)) / 4 / SEA_DEPTH);
+  const left = typeAt(world, x - 1, y) === 'water' ? waterDepth(world, x - 1, y, depths) : depth;
+  const right = typeAt(world, x + 1, y) === 'water' ? waterDepth(world, x + 1, y, depths) : depth;
+  const shades = WATER_SHADES[left + 2 * depth + right];
   // Two slow waves crossing give long, uneven streaks like the swell in pixel-art seas.
   const swell = Math.sin(x * 0.17 + y * 1.3 + frame * 0.05) + Math.sin(x * 0.07 - y * 0.8 - frame * 0.03);
-  if (swell > 1.15) return mix(base, WAVE, 0.4);
-  if (swell > 0.55) return mix(base, SEA[2], 0.45); // a softer band around each streak
-  if (swell < -1.3) return mix(base, SEA[4], 0.35);
-  return base;
+  if (swell > 1.15) return shades[1];
+  if (swell > 0.55) return shades[2]; // a softer band around each streak
+  if (swell < -1.3) return shades[3];
+  return shades[0];
 }
 
 /**
