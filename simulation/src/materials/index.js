@@ -452,7 +452,7 @@ function heatSourcesAround(x, y, world) {
 }
 
 function isHeatSource(pixel) {
-  return pixel !== null && (pixel.type === 'fire' || (pixel.type === 'metal' && pixel.isHot));
+  return pixel !== null && (pixel.type === 'fire' || pixel.type === 'lava' || (pixel.type === 'metal' && pixel.isHot));
 }
 
 export class Sand extends Powder {

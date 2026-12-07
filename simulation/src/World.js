@@ -68,7 +68,7 @@ export class World {
       for (const [dx, dy] of NEIGHBORS) {
         const neighbor = this.get(x + dx, y + dy);
         if (!neighbor?.heatable) exposed = true;
-        if (neighbor?.type === 'fire') touchesFire = true;
+        if (neighbor?.type === 'fire' || neighbor?.type === 'lava') touchesFire = true;
       }
       if (exposed) {
         snapshot.coolingDepth = 1;

@@ -1124,3 +1124,15 @@ for (const seed of [1, 2, 3]) {
     }
   });
 }
+
+test('lava melts sand resting on it into glass', () => {
+  const world = worldFromRows(['s', 'l', '#']);
+  stepN(world, Sand.meltTicks);
+  assert.equal(world.get(0, 0).type, 'glass');
+});
+
+test('lava heats the air around it', () => {
+  const world = worldFromRows(['.', 'l', '#']);
+  stepN(world, 5);
+  assert.ok(world.heat.get(0, 0) > 0);
+});

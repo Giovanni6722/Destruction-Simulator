@@ -72,7 +72,7 @@ export class HeatField {
     for (let i = 0; i < cells.length; i++) {
       const pixel = cells[i];
       if (pixel !== null) {
-        if (pixel.type === 'fire') values[i] = FIRE_TEMPERATURE;
+        if (pixel.type === 'fire' || pixel.type === 'lava') values[i] = FIRE_TEMPERATURE;
         else if (pixel.type === 'metal') values[i] = Math.max(values[i], METAL_TEMPERATURES[pixel.heatLevel] ?? 0);
         else if (typeof pixel.temperature === 'number') values[i] = pixel.temperature;
       }
