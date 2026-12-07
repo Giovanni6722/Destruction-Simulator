@@ -24,6 +24,16 @@ export class Pixel {
   static isStatic = false;
   /** Whether this material can be ignited by fire. */
   static flammable = false;
+  /** Whether this material can explode when ignited. */
+  static explosive = false;
+  /** Whether this material extinguishes fire and cools adjacent metal. */
+  static extinguishing = false;
+  /** Whether this material causes adjacent metal to rust. */
+  static rusting = false;
+  /** Whether contact with a rusting material makes this material rust. */
+  static rustable = false;
+  /** Whether this material uses the metal heating and cooling behavior. */
+  static heatable = false;
   /** Number of ticks of fire contact needed for ignition. */
   static ignitionDelay = 1;
   /** Optional number of ticks a fire created from this pixel should last. */
@@ -39,6 +49,8 @@ export class Pixel {
   static conductivity = 0.08;
   /** How much heat it takes to change this material's temperature; higher = slower to heat and cool. */
   static heatCapacity = 3;
+  /** How easily the blower's wind pushes this material, from 0 (never) to 1 (every chance it gets). */
+  static windSusceptibility = 0;
 
   constructor() {
     this._color = variedColor(
@@ -58,18 +70,25 @@ export class Pixel {
   get density() { return this.constructor.density; }
   get isStatic() { return this.constructor.isStatic; }
   get flammable() { return this.constructor.flammable; }
+  get explosive() { return this.constructor.explosive; }
+  get extinguishing() { return this.constructor.extinguishing; }
+  get rusting() { return this.constructor.rusting; }
+  get rustable() { return this.constructor.rustable; }
+  get heatable() { return this.constructor.heatable; }
   get ignitionDelay() { return this.constructor.ignitionDelay; }
   get burnRate() { return this.constructor.burnRate; }
   get ignitionMode() { return this.constructor.ignitionMode; }
   get ignitionDirection() { return this.constructor.ignitionDirection; }
   get conductivity() { return this.constructor.conductivity; }
   get heatCapacity() { return this.constructor.heatCapacity; }
+  get windSusceptibility() { return this.constructor.windSusceptibility; }
 
 
   canDisplace(other, rising = false) 
   {
     if (other === null) return true;
     if (other.isStatic) return false;
+    if (this.blastMotion && other.type === 'fire') return true;
     return rising ? other.density > this.density : other.density < this.density;
   }
 
