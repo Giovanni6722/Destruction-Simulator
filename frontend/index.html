@@ -65,6 +65,8 @@
               <button id="clear">Clear</button>
               <button id="post-build" class="gold">Post Build</button>
               <button id="browse-builds">Browse Builds</button>
+              <button id="save-creation">Save Creation</button>
+              <button id="my-creations">My Creations</button>
               <button id="save-picture" title="Download the canvas as a PNG">Save Picture</button>
               <button id="show-shortcuts" title="Keyboard shortcuts">Shortcuts</button>
               <button id="show-tutorial" title="Play the tutorial again">Tutorial</button>
@@ -164,6 +166,13 @@
       <h2 id="gallery-heading">Builds gallery</h2>
       <div>
         <ul id="gallery-list"></ul>
+        <button type="button" data-close>Close</button>
+      </div>
+    </dialog>
+    <dialog id="my-creations-dialog" class="panel" aria-labelledby="my-creations-heading">
+      <h2 id="my-creations-heading">My Saved Creations</h2>
+      <div>
+        <ul id="my-creations-list"></ul>
         <button type="button" data-close>Close</button>
       </div>
     </dialog>
