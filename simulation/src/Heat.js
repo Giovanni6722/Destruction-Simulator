@@ -68,13 +68,17 @@ export class HeatField {
     const cells = grid.cells;
 
     // 1. Sources.
+    let anyHeat = false;
     for (let i = 0; i < cells.length; i++) {
       const pixel = cells[i];
-      if (pixel === null) continue;
-      if (pixel.type === 'fire') values[i] = FIRE_TEMPERATURE;
-      else if (pixel.type === 'metal') values[i] = Math.max(values[i], METAL_TEMPERATURES[pixel.heatLevel] ?? 0);
-      else if (typeof pixel.temperature === 'number') values[i] = pixel.temperature;
+      if (pixel !== null) {
+        if (pixel.type === 'fire') values[i] = FIRE_TEMPERATURE;
+        else if (pixel.type === 'metal') values[i] = Math.max(values[i], METAL_TEMPERATURES[pixel.heatLevel] ?? 0);
+        else if (typeof pixel.temperature === 'number') values[i] = pixel.temperature;
+      }
+      if (values[i] !== 0) anyHeat = true;
     }
+    if (!anyHeat) return;
 
     this.findOpenCells(cells);
 
