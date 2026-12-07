@@ -10,6 +10,14 @@
     <main>
       <header class="banner">
         <h1>Destruction Simulator</h1>
+        <form id="login-bar" class="toolbar" aria-label="Log in">
+          <input id="login-username" name="username" placeholder="Username" autocomplete="username" aria-label="Username" required />
+          <input id="login-password" name="password" type="password" placeholder="Password" autocomplete="current-password" aria-label="Password" required />
+          <button type="submit" id="login-submit" class="gold">Log in</button>
+          <button type="button" id="create-account">Create account</button>
+          <p id="login-message" class="message" role="status" aria-live="polite"></p>
+        </form>
+        <p id="login-status" class="toolbar" hidden><b id="login-name"></b> <button type="button" id="logout">Log out</button></p>
       </header>
       <div class="layout">
         <aside class="sidebar" aria-label="Drawing tools">
@@ -53,6 +61,7 @@
               <button id="step" disabled>Step</button>
               <button id="undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
               <button id="erase" title="Erase (E)" aria-pressed="false">Erase</button>
+              <button id="blow" title="Blow: drag to push cells, faster for a stronger push (B)" aria-pressed="false">Blow</button>
               <button id="clear">Clear</button>
               <button id="post-build" class="gold">Post Build</button>
               <button id="browse-builds">Browse Builds</button>
@@ -60,6 +69,7 @@
               <button id="my-creations">My Creations</button>
               <button id="save-picture" title="Download the canvas as a PNG">Save Picture</button>
               <button id="show-shortcuts" title="Keyboard shortcuts">Shortcuts</button>
+              <button id="show-tutorial" title="Play the tutorial again">Tutorial</button>
             </div>
           </section>
           <div class="screen">
@@ -83,7 +93,39 @@
           <button type="button" data-behavior="liquid" aria-pressed="false">Liquid</button>
           <button type="button" data-behavior="gas" aria-pressed="false">Gas</button>
         </div>
-        <label>Weight <b id="weight-value">2</b> <input id="weight" type="range" min="0.5" max="10" step="0.5" value="2" /></label>
+        <label class="range-control"><span>Weight <b id="weight-value">2</b></span><input id="weight" type="range" min="0.5" max="10" step="0.5" value="2" /></label>
+        <label class="range-control"><span>Ignition delay <b id="ignition-delay-value">1</b> ticks</span>
+          <input id="ignition-delay" type="range" min="1" max="200" step="1" value="1" />
+        </label>
+        <label class="range-control"><span>Flame lifetime <b id="flame-lifetime-value">50</b> ticks</span>
+          <input id="flame-lifetime" type="range" min="1" max="200" step="1" value="50" />
+        </label>
+        <label class="range-control" title="Ticks of acid contact needed to dissolve this material; higher values mean slower dissolution.">
+          <span>Acid resistance <b id="acid-resistance-value">120</b> ticks</span>
+          <input id="acid-resistance" type="range" min="1" max="600" step="1" value="120" />
+        </label>
+        <fieldset id="gravity-options">
+          <legend>Gravity</legend>
+          <label><input type="radio" name="custom-gravity" data-gravity="normal" checked /> Normal</label>
+          <label><input type="radio" name="custom-gravity" data-gravity="off" /> Off</label>
+          <label><input type="radio" name="custom-gravity" data-gravity="reverse" /> Reverse</label>
+        </fieldset>
+        <fieldset id="custom-options">
+          <legend>Interactions</legend>
+          <label><input type="checkbox" data-option="flammable" /> Flammable</label>
+          <label><input type="checkbox" data-option="ignition" /> Ignites nearby materials</label>
+          <label><input type="checkbox" data-option="explosive" /> Explosive (C4)</label>
+          <label><input type="checkbox" data-option="growth" /> Grows like plant</label>
+          <label><input type="checkbox" data-option="extinguish" /> Extinguishes and cools</label>
+          <label><input type="checkbox" data-option="rustMetal" /> Rusts metal</label>
+          <label><input type="checkbox" data-option="rustable" /> Can rust</label>
+          <label><input type="checkbox" data-option="acidDissolvable" checked /> Can be dissolved by acid</label>
+          <label><input type="checkbox" data-option="acidCorrosive" /> Dissolves adjacent materials</label>
+          <label title="When enabled, gas-like Custom cells dissipate after the default gas lifetime.">
+            <input type="checkbox" data-option="dissipate" checked /> Dissipate as gas
+          </label>
+          <label><input type="checkbox" data-option="heatable" /> Heatable like metal</label>
+        </fieldset>
       </div>
     </div>
     <dialog id="post-dialog" class="panel" aria-labelledby="post-heading">
@@ -102,6 +144,20 @@
         <div class="toolbar">
           <button type="submit" id="post-submit" class="gold">Post</button>
           <button type="button" id="post-share" hidden>Copy link</button>
+          <button type="button" data-close>Close</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="account-dialog" class="panel" aria-labelledby="account-heading">
+      <h2 id="account-heading">Create account</h2>
+      <form id="account-form">
+        <label>Username <input name="username" maxlength="25" autocomplete="username" required /></label>
+        <label>Email <input name="email" type="email" autocomplete="email" required /></label>
+        <label>Password <input name="password" type="password" autocomplete="new-password" required /></label>
+        <label>Confirm password <input name="confirm" type="password" autocomplete="new-password" required /></label>
+        <p id="account-message" class="message" role="status" aria-live="polite"></p>
+        <div class="toolbar">
+          <button type="submit" id="account-submit" class="gold">Create account</button>
           <button type="button" data-close>Close</button>
         </div>
       </form>
@@ -127,12 +183,24 @@
           <tr><td><kbd>Space</kbd></td><td>Pause / resume</td></tr>
           <tr><td><kbd>Ctrl</kbd> + <kbd>Z</kbd></td><td>Undo</td></tr>
           <tr><td><kbd>E</kbd></td><td>Erase</td></tr>
-          <tr><td><kbd>1</kbd> – <kbd>9</kbd></td><td>Pick an element, in list order</td></tr>
+          <tr><td><kbd>B</kbd></td><td>Blow (drag to push cells)</td></tr>
+          <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Previous / next element</td></tr>
           <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Smaller / bigger brush</td></tr>
         </table>
         <button type="button" data-close>Close</button>
       </div>
     </dialog>
+    <aside id="tutorial" class="panel" aria-labelledby="tutorial-heading" hidden>
+      <h2 id="tutorial-heading">First time here? <span id="tutorial-step"></span></h2>
+      <div>
+        <p id="tutorial-text" aria-live="polite"></p>
+        <div class="toolbar">
+          <button type="button" id="tutorial-next" class="gold">Next</button>
+          <button type="button" id="tutorial-skip">Skip tutorial</button>
+        </div>
+      </div>
+    </aside>
     <script type="module" src="src/main.js"></script>
+    <script type="module" src="src/auth.js"></script>
   </body>
 </html>

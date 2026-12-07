@@ -1,12 +1,216 @@
 import { Solid, Powder, Liquid, Gas, Fire as FireCategory } from './categories.js';
 
+function blastBoundaryAt(dx, dy, centerX, centerY, radius) {
+  const angle = Math.atan2(dy, dx);
+  const variation = (
+    Math.sin(angle * 3 + centerX * 0.71 + centerY * 0.37)
+    + 0.5 * Math.sin(angle * 5 + centerX * 0.23 - centerY * 0.89)
+  ) / 1.5;
+  return radius + variation * C4.edgeRoughness;
+}
+
+function detonateC4(world, x, y) {
+  const explosions = [];
+  const queuedC4 = new Set();
+  const makeBlastFire = (driftDirection) => {
+    const flame = new Fire(Fire.lifetime, 'c4');
+    flame.lastUpdatedTick = world.tick;
+    flame.blastWave = { dx: 0, dy: -1, steps: C4.flameRiseSteps };
+    flame.blastDriftDirection = driftDirection;
+    return flame;
+  };
+  const scheduleCharge = (chargeX, chargeY) => {
+    const startKey = `${chargeX},${chargeY}`;
+    if (queuedC4.has(startKey)) return;
+    const charge = [];
+    const cells = [[chargeX, chargeY]];
+    const visited = new Set();
+
+    while (cells.length > 0) {
+      const [cellX, cellY] = cells.pop();
+      const key = `${cellX},${cellY}`;
+      const pixel = world.get(cellX, cellY);
+      if (visited.has(key) || (!(pixel instanceof C4) && !pixel?.explosive)) continue;
+      visited.add(key);
+      charge.push([cellX, cellY]);
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx !== 0 || dy !== 0) cells.push([cellX + dx, cellY + dy]);
+        }
+      }
+    }
+
+    if (charge.length === 0) return;
+    for (const [cellX, cellY] of charge) {
+      const key = `${cellX},${cellY}`;
+      queuedC4.add(key);
+    }
+    const radius = Math.min(C4.maxBlastRadius, C4.blastRadius + Math.floor(Math.log2(charge.length)));
+    const centerX = charge.reduce((sum, [cellX]) => sum + cellX, 0) / charge.length;
+    const centerY = charge.reduce((sum, [, cellY]) => sum + cellY, 0) / charge.length;
+    explosions.push({ radius, charge, centerX, centerY });
+  };
+
+  scheduleCharge(x, y);
+  const blastCells = new Set();
+  const blastDepths = new Map();
+  for (let nextExplosion = 0; nextExplosion < explosions.length; nextExplosion++) {
+    const { radius, charge, centerX: chargeCenterX, centerY: chargeCenterY } = explosions[nextExplosion];
+    const reach = radius + C4.edgeRoughness;
+    for (const [centerX, centerY] of charge) {
+      for (let blastY = Math.floor(centerY - reach); blastY <= Math.ceil(centerY + reach); blastY++) {
+        for (let blastX = Math.floor(centerX - reach); blastX <= Math.ceil(centerX + reach); blastX++) {
+          if (!world.grid.inBounds(blastX, blastY)) continue;
+          const dx = blastX - centerX;
+          const dy = blastY - centerY;
+          const distance = Math.hypot(dx, dy);
+          const boundary = blastBoundaryAt(dx, dy, centerX, centerY, radius);
+          if (distance > boundary) continue;
+
+          const key = `${blastX},${blastY}`;
+          blastCells.add(key);
+          const depth = boundary - distance;
+          if (!blastDepths.has(key) || depth > blastDepths.get(key).depth) {
+            const driftDirection = Math.sign(blastX - chargeCenterX) || (blastY < chargeCenterY ? -1 : 1);
+            blastDepths.set(key, { depth, dx: Math.sign(dx), dy: Math.sign(dy), driftDirection });
+          }
+
+          const pixel = world.get(blastX, blastY);
+          if ((pixel instanceof C4 || pixel?.explosive) && !queuedC4.has(key)) {
+            scheduleCharge(blastX, blastY);
+          }
+        }
+      }
+    }
+  }
+
+  const thrown = new Map();
+  for (const key of blastCells) {
+    const [blastX, blastY] = key.split(',').map(Number);
+    const pixel = world.get(blastX, blastY);
+    const { depth, dx, dy } = blastDepths.get(key);
+    if ((pixel instanceof Powder || pixel instanceof Liquid) && depth <= C4.throwDepth) {
+      thrown.set(key, { pixel, dx, dy });
+      continue;
+    }
+    world.set(blastX, blastY, makeBlastFire(blastDepths.get(key).driftDirection));
+  }
+
+  for (const { pixel, dx, dy } of thrown.values()) {
+    pixel.blastMotion = { dx, dy, steps: C4.throwDistance };
+    pixel.lastUpdatedTick = world.tick;
+  }
+}
+
+function igniteFuel(world, x, y, fuel) {
+  if (fuel.explosive && typeof fuel.detonate === 'function') {
+    fuel.detonate(world, x, y);
+    return;
+  }
+  world.set(x, y, new Fire(fuel.burnRate ?? Fire.lifetime));
+}
+
+function igniteNearbyFuel(source, x, y, world) {
+  const neighbors = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+  const fuels = [];
+  for (const [dx, dy] of neighbors) {
+    const fuelX = x + dx;
+    const fuelY = y + dy;
+    const fuel = world.get(fuelX, fuelY);
+    if (!fuel?.flammable || (source === 'c4' && fuel.blastMotion)) continue;
+    fuels.push({ fuel, x: fuelX, y: fuelY });
+  }
+
+  if (fuels.length === 0) return true;
+
+  for (const target of fuels) {
+    const { fuel } = target;
+    if (fuel.type !== 'wood') continue;
+    const flameLifetime = fuel.constructor.flameLifetime;
+    const flameChance = fuel.constructor.flameChance;
+    if (fuel.flameBurstCooldown > 0) {
+      fuel.flameBurstCooldown--;
+      continue;
+    }
+    if (world.random() >= flameChance) continue;
+
+    const emptyNeighbors = neighbors
+      .map(([dx, dy]) => ({ x: target.x + dx, y: target.y + dy }))
+      .filter(({ x: flameX, y: flameY }) => world.isEmpty(flameX, flameY));
+    if (emptyNeighbors.length === 0) continue;
+
+    const flameCell = emptyNeighbors[Math.floor(world.random() * emptyNeighbors.length)];
+    world.set(flameCell.x, flameCell.y, new Fire(flameLifetime, 'wood'));
+    fuel.flameBurstCooldown = fuel.constructor.flameBurstInterval;
+  }
+
+  for (const target of fuels.filter(({ fuel }) => fuel.ignitionMode !== 'focused')) {
+    const { fuel } = target;
+    if (fuel.lastIgnitionTick !== world.tick) {
+      fuel.ignitionTicks++;
+      fuel.lastIgnitionTick = world.tick;
+    }
+    if (fuel.ignitionTicks >= fuel.ignitionDelay) {
+      igniteFuel(world, target.x, target.y, fuel);
+    }
+  }
+
+  const focusedFuels = fuels.filter(({ fuel }) => fuel.ignitionMode === 'focused');
+  if (focusedFuels.length === 0) return true;
+
+  let candidates = focusedFuels;
+  const directionalFuels = focusedFuels.filter(({ fuel }) => fuel.ignitionDirection === 'down');
+  if (directionalFuels.length > 0) {
+    const below = directionalFuels.filter(({ y: fuelY }) => fuelY === y + 1);
+    const sideways = directionalFuels.filter(({ y: fuelY }) => fuelY === y);
+    candidates = below.length > 0 ? below : (sideways.length > 0 ? sideways : directionalFuels);
+  }
+  const target = candidates[Math.floor(world.random() * candidates.length)];
+  const { fuel } = target;
+  if (fuel.lastIgnitionTick !== world.tick) {
+    fuel.ignitionTicks++;
+    fuel.lastIgnitionTick = world.tick;
+  }
+  if (fuel.ignitionTicks >= fuel.ignitionDelay) {
+    igniteFuel(world, target.x, target.y, fuel);
+    if (source !== 'c4') return false;
+  }
+
+  return source === 'wood' || source === 'c4';
+}
+
 export class Stone extends Solid {
   static type = 'stone';
   static symbol = '#';
   static color = '#7a7a7a';
   static density = 100;
+  static acidResistance = 240;
   static conductivity = 0.03;
   static heatCapacity = 5;
+}
+
+export class C4 extends Solid {
+  static type = 'c4';
+  static symbol = 'C';
+  static color = '#b91c1c';
+  static density = 100;
+  static acidResistance = 90;
+  static conductivity = 0.03;
+  static heatCapacity = 4;
+  static explosive = true;
+  static flammable = true;
+  static ignitionDelay = 1;
+  static blastRadius = 5;
+  static maxBlastRadius = 16;
+  static throwDepth = 6;
+  static throwDistance = 12;
+  static flameRiseSteps = 5;
+  static flameSpreadDistance = 4;
+  static edgeRoughness = 1.25;
+
+  detonate(world, x, y) {
+    detonateC4(world, x, y);
+  }
 }
 
 export class Wood extends Solid {
@@ -14,6 +218,7 @@ export class Wood extends Solid {
   static symbol = 'd';
   static color = '#8b5a2b';
   static density = 100;
+  static acidResistance = 120;
   static conductivity = 0.03;
   static heatCapacity = 4;
   static flammable = true;
@@ -32,15 +237,37 @@ export class Wood extends Solid {
   }
 }
 
+export function initializeMetalState(pixel) {
+  pixel.heatLevel = 0;
+  pixel.rustTicks = 0;
+  pixel.heatTicks = 0;
+  pixel.coolTicks = 0;
+  pixel.heatSourceDistance = 0;
+  pixel.heatSourceTick = -1;
+  pixel.boilTicks = 0;
+}
+
+export function updateRustProgress(pixel, x, y, world) {
+  if (!pixel.rustable) return;
+  for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+    if (!world.get(x + dx, y + dy)?.rusting) continue;
+    pixel.rustTicks++;
+    return;
+  }
+}
+
 export class Metal extends Solid {
   static type = 'metal';
   static symbol = 'm';
   static color = '#a3a3a3';
   static density = 100;
+  static heatable = true;
+  static rustable = true;
   static conductivity = 0.2;
   static heatCapacity = 2;
   static maxHeatLevel = 3;
   static rustThreshold = 60;
+  static acidResistanceByRustStage = [Number.POSITIVE_INFINITY, 240, 120, 60];
   static directHeatTicks = 4;
   static spreadHeatTicks = 8;
   static naturalCoolTicks = 60;
@@ -49,13 +276,7 @@ export class Metal extends Solid {
 
   constructor() {
     super();
-    this.heatLevel = 0;
-    this.rustTicks = 0;
-    this.heatTicks = 0;
-    this.coolTicks = 0;
-    this.heatSourceDistance = 0;
-    this.heatSourceTick = -1;
-    this.boilTicks = 0;
+    initializeMetalState(this);
   }
 
   get color() {
@@ -66,6 +287,11 @@ export class Metal extends Solid {
     if (this.rustTicks >= Metal.rustThreshold * 2) return '#955a32';
     if (this.rustTicks >= Metal.rustThreshold) return '#ad7a52';
     return this._color;
+  }
+
+  get acidResistance() {
+    const rustStage = Math.min(3, Math.floor(this.rustTicks / Metal.rustThreshold));
+    return Metal.acidResistanceByRustStage[rustStage];
   }
 
   get isHot() { return this.heatLevel >= Metal.maxHeatLevel; }
@@ -103,7 +329,7 @@ export class Metal extends Solid {
     let hasHeatSource = false;
 
     for (const [dx, dy] of neighbors) {
-      if (world.get(x + dx, y + dy)?.type === 'water') {
+      if (world.get(x + dx, y + dy)?.extinguishing) {
         inWater = true;
         break;
       }
@@ -112,7 +338,7 @@ export class Metal extends Solid {
     if (inWater) {
       for (const [dx, dy] of neighbors) {
         const neighbor = world.get(x + dx, y + dy);
-        if (neighbor?.type === 'fire') {
+        if (neighbor?.type === 'fire' || neighbor?.type === 'lava') {
           hasHeatSource = true;
           this.receiveHeat(world);
           break;
@@ -129,8 +355,6 @@ export class Metal extends Solid {
       } else {
         this.coolTicks = 0;
       }
-      this.rustTicks++;
-
       if (this.heatLevel >= 2) {
         this.boilTicks++;
         if (this.boilTicks >= Metal.boilTicks) {
@@ -149,7 +373,7 @@ export class Metal extends Solid {
     } else {
       for (const [dx, dy] of neighbors) {
         const neighbor = world.get(x + dx, y + dy);
-        if (neighbor?.type === 'fire') {
+        if (neighbor?.type === 'fire' || neighbor?.type === 'lava') {
           hasHeatSource = true;
           this.receiveHeat(world);
           break;
@@ -157,17 +381,21 @@ export class Metal extends Solid {
       }
     }
 
+    updateRustProgress(this, x, y, world);
+
     const activeDistance = world.metalHeatSnapshot?.get(`${x},${y}`)?.activeHeatDistance ?? 0;
     if (!inWater && activeDistance > 0) hasHeatSource = true;
 
     if (this.heatLevel < Metal.maxHeatLevel) {
       for (const [dx, dy] of neighbors) {
         const neighbor = world.get(x + dx, y + dy);
-        if (neighbor?.type !== 'metal') continue;
+        if (neighbor?.type !== 'metal' && !neighbor?.heatable) continue;
         const neighborSnapshot = world.metalHeatSnapshot?.get(`${x + dx},${y + dy}`);
         const snapshotLevel = neighborSnapshot?.heatLevel ?? neighbor.heatLevel;
-        const neighborDistance = neighborSnapshot?.activeHeatDistance ?? 0;
-        const selfDistance = activeDistance;
+        const neighborDistance = neighborSnapshot?.activeHeatDistance
+          ?? (neighbor.heatable ? neighbor.heatSourceDistance : 0);
+        const selfDistance = activeDistance
+          || (this.heatable ? this.heatSourceDistance || Number.POSITIVE_INFINITY : activeDistance);
         if (snapshotLevel <= this.heatLevel) continue;
         if (neighborDistance === 0) continue;
         if (neighborDistance >= selfDistance) continue;
@@ -205,7 +433,7 @@ export class Metal extends Solid {
         target.lastIgnitionTick = world.tick;
       }
       if (target.ignitionTicks >= target.ignitionDelay) {
-        world.set(x + dx, y + dy, new Fire(target.burnRate ?? Fire.lifetime));
+        igniteFuel(world, x + dx, y + dy, target);
       }
     }
   }
@@ -216,7 +444,8 @@ function heatSourcesAround(x, y, world) {
   let sources = 0;
   for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
     const neighbor = world.get(x + dx, y + dy);
-    if (neighbor?.type === 'fire' || (neighbor?.type === 'metal' && neighbor.isHot)) sources++;
+    if (neighbor?.type === 'fire' || neighbor?.type === 'lava'
+      || (neighbor?.type === 'metal' && neighbor.isHot)) sources++;
   }
   return sources;
 }
@@ -226,6 +455,7 @@ export class Sand extends Powder {
   static symbol = 's';
   static color = '#e2c275';
   static density = 3;
+  static acidResistance = 45;
   static conductivity = 0.08;
   static heatCapacity = 3;
   /** Ticks of heat (each touching fire or hot metal, plus each tick hotter than meltTemperature) to melt. */
@@ -256,6 +486,7 @@ export class Snow extends Powder {
   static symbol = 'n';
   static color = '#f1f5f9';
   static density = 0.9;
+  static acidResistance = 20;
   static conductivity = 0.08;
   static heatCapacity = 3;
   /** Snow in air (or on a surface) this warm melts. */
@@ -274,7 +505,8 @@ export class Snow extends Powder {
   update(x, y, world) {
     for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
       const neighbor = world.get(x + dx, y + dy);
-      if (neighbor?.type === 'fire' || neighbor?.heatLevel > 0 || neighbor?.isMolten === true) this.meltProgress++;
+      if (neighbor?.type === 'fire' || neighbor?.type === 'lava'
+        || neighbor?.heatLevel > 0 || neighbor?.isMolten === true) this.meltProgress++;
     }
     if (world.heat.get(x, y) >= Snow.meltTemperature) this.meltProgress++;
     if (this.meltProgress >= Snow.meltTicks) {
@@ -300,6 +532,7 @@ export class Glass extends Solid {
   static color = '#cfeaf2';
   static density = 4;
   static colorVariationChance = 0;
+  static acidResistance = Number.POSITIVE_INFINITY;
   static conductivity = 1.5;
   static heatCapacity = 16;
   /** Temperature of glass fresh from melted sand, and the hottest glass gets. */
@@ -356,8 +589,11 @@ export class Water extends Liquid {
   static symbol = 'w';
   static color = '#3b82f6';
   static density = 1;
+  static acidResistance = 60;
+  static extinguishing = true;
   static conductivity = 0.12;
   static heatCapacity = 2;
+  static rusting = true;
   /** Water this hot can boil into steam (in an oven, or against molten glass). */
   static boilTemperature = 100;
   static boilChance = 0.05;
@@ -393,6 +629,7 @@ export class Plant extends Solid {
   static symbol = 'p';
   static color = '#22c55e';
   static density = 2;
+  static acidResistance = 30;
   static conductivity = 0.05;
   static heatCapacity = 3;
   static flammable = true;
@@ -464,7 +701,7 @@ export class Plant extends Solid {
     if (targets.length === 0) return;
 
     const [targetX, targetY] = targets[Math.floor(world.random() * targets.length)];
-    const newPlant = new Plant({
+    const newPlant = new this.constructor({
       burnRate: this.burnRate,
       growthDirection: this.growthDirection,
       waterRequired: this.waterRequired,
@@ -507,12 +744,39 @@ export class Oil extends Liquid {
   static symbol = 'o';
   static color = '#a16207';
   static density = 0.5;
+  static acidResistance = 60;
   static flammable = true;
   static ignitionDelay = 2;
 
   canDisplace(other, rising = false) {
-    if (other?.type === 'fire') return false;
+    if (other?.type === 'fire' && !this.blastMotion) return false;
     return super.canDisplace(other, rising);
+  }
+}
+
+export class Lava extends Liquid {
+  static type = 'lava';
+  static symbol = 'l';
+  static color = '#f97316';
+  static density = 4;
+  static acidResistance = 300;
+  static conductivity = 0.2;
+  static heatCapacity = 4;
+
+  canDisplace(other, rising = false) {
+    if (other?.type === 'fire' && !this.blastMotion) return false;
+    return super.canDisplace(other, rising);
+  }
+
+  update(x, y, world) {
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      if (world.get(x + dx, y + dy)?.type !== 'water') continue;
+      world.set(x, y, new Stone());
+      return;
+    }
+
+    igniteNearbyFuel(null, x, y, world);
+    super.update(x, y, world);
   }
 }
 
@@ -521,6 +785,7 @@ export class Steam extends Gas {
   static symbol = 'v';
   static color = '#cbd5e1';
   static density = 0;
+  static acidResistance = 20;
   static conductivity = 0.2;
   static heatCapacity = 1;
   static lifetime = 100;
@@ -531,6 +796,7 @@ export class Fire extends FireCategory {
   static symbol = 'f';
   static color = '#f97316';
   static density = 0;
+  static acidResistance = 10;
   static conductivity = 0.2;
   static heatCapacity = 1;
   static lifetime = 50;
@@ -541,102 +807,132 @@ export class Fire extends FireCategory {
   }
 
   canDisplace(other, rising = false) {
+    if (other?.blastMotion) return false;
+    if (this.source === 'c4' && other?.type === 'fire') return true;
     if (other?.flammable) return false;
     return super.canDisplace(other, rising);
   }
 
+  tryC4Move(x, y, targetX, targetY, world) {
+    if (world.get(targetX, targetY)?.source === 'c4') return false;
+    return world.tryMove(x, y, targetX, targetY);
+  }
+
+  updateAsGas(x, y, world) {
+    if (this.source === 'c4') {
+      const direction = this.blastDriftDirection || (world.random() < 0.5 ? -1 : 1);
+      for (const [dx, dy] of [[0, -1], [direction, -1], [-direction, -1]]) {
+        if (!this.tryC4Move(x, y, x + dx, y + dy, world)) continue;
+        return;
+      }
+
+      for (const driftX of [direction, -direction]) {
+        for (let distance = 1; distance <= C4.flameSpreadDistance; distance++) {
+          const targetX = x + driftX * distance;
+          const target = world.get(targetX, y);
+          if (target === null) {
+            if (this.tryC4Move(x, y, targetX, y, world)) {
+              this.blastDriftDirection = driftX;
+              return;
+            }
+            break;
+          }
+          if (target?.source === 'c4') continue;
+          if (target?.type === 'fire') {
+            if (this.tryC4Move(x, y, targetX, y, world)) return;
+            continue;
+          }
+          break;
+        }
+      }
+      return;
+    }
+
+    super.update(x, y, world);
+  }
+
   update(x, y, world) {
+    if (this.source === 'c4') {
+      this.age++;
+      if (this.age >= this.lifetime) {
+        world.set(x, y, null);
+        return;
+      }
+    }
+
     const neighbors = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+
+    if (this.blastWave) {
+      const { dx, dy } = this.blastWave;
+      if (this.tryC4Move(x, y, x + dx, y + dy, world)) {
+        this.blastWave.steps--;
+        if (this.blastWave.steps === 0) this.blastWave = null;
+        return;
+      }
+      if (this.source === 'c4' && dy === -1) {
+        const direction = this.blastDriftDirection ?? (world.random() < 0.5 ? -1 : 1);
+        const detours = [[direction, -1], [-direction, -1], [direction, 0], [-direction, 0]];
+        for (const [driftX, driftY] of detours) {
+          if (!this.tryC4Move(x, y, x + driftX, y + driftY, world)) continue;
+          this.blastDriftDirection = direction;
+          this.blastWave.steps--;
+          if (this.blastWave.steps === 0) this.blastWave = null;
+          return;
+        }
+      }
+      this.blastWave = null;
+    }
 
     for (const [dx, dy] of neighbors) {
       const waterX = x + dx;
       const waterY = y + dy;
       const water = world.get(waterX, waterY);
-      if (water?.type !== 'water') continue;
+      if (!water?.extinguishing || this.source === 'c4') continue;
 
       if (water.chill === 0) world.set(waterX, waterY, new Steam());
       world.set(x, y, null);
       return;
     }
 
-    const fuels = [];
-    for (const [dx, dy] of neighbors) {
-      const fuelX = x + dx;
-      const fuelY = y + dy;
-      const fuel = world.get(fuelX, fuelY);
-      if (!fuel?.flammable) continue;
-      fuels.push({ fuel, x: fuelX, y: fuelY });
-    }
+    const shouldMove = igniteNearbyFuel(this.source, x, y, world);
+    if (!shouldMove) return;
 
-    if (fuels.length === 0) {
-      super.update(x, y, world);
-      return;
-    }
+    this.updateAsGas(x, y, world);
+  }
+}
 
-    for (const target of fuels) {
-      const { fuel } = target;
-      if (fuel.type !== 'wood') continue;
-      const flameLifetime = fuel.constructor.flameLifetime;
-      const flameChance = fuel.constructor.flameChance;
-      if (fuel.flameBurstCooldown > 0) {
-        fuel.flameBurstCooldown--;
-        continue;
-      }
-      if (world.random() >= flameChance) continue;
+export function updateAcidContact(x, y, world) {
+  for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+    const targetX = x + dx;
+    const targetY = y + dy;
+    const target = world.get(targetX, targetY);
+    if (!target || !Number.isFinite(target.acidResistance)) continue;
+    if (target.lastAcidTick === world.tick) continue;
 
-      const emptyNeighbors = neighbors
-        .map(([dx, dy]) => ({ x: target.x + dx, y: target.y + dy }))
-        .filter(({ x: flameX, y: flameY }) => world.isEmpty(flameX, flameY));
-      if (emptyNeighbors.length === 0) continue;
+    target.lastAcidTick = world.tick;
+    target.acidProgress++;
+    if (target.acidProgress >= target.acidResistance) world.set(targetX, targetY, null);
+    return;
+  }
+}
 
-      const flameCell = emptyNeighbors[Math.floor(world.random() * emptyNeighbors.length)];
-      world.set(flameCell.x, flameCell.y, new Fire(flameLifetime, 'wood'));
-      fuel.flameBurstCooldown = fuel.constructor.flameBurstInterval;
-    }
+export class Acid extends Liquid {
+  static type = 'acid';
+  static symbol = 'a';
+  static color = '#84cc16';
+  static density = 1.2;
+  static acidResistance = Number.POSITIVE_INFINITY;
 
-    for (const target of fuels.filter(({ fuel }) => fuel.ignitionMode !== 'focused')) {
-      const { fuel } = target;
-      if (fuel.lastIgnitionTick !== world.tick) {
-        fuel.ignitionTicks++;
-        fuel.lastIgnitionTick = world.tick;
-      }
-      if (fuel.ignitionTicks >= fuel.ignitionDelay) {
-        world.set(target.x, target.y, new Fire(fuel.burnRate ?? Fire.lifetime));
-      }
-    }
-
-    const focusedFuels = fuels.filter(({ fuel }) => fuel.ignitionMode === 'focused');
-    if (focusedFuels.length === 0) {
-      super.update(x, y, world);
-      return;
-    }
-
-    let candidates = focusedFuels;
-    const directionalFuels = focusedFuels.filter(({ fuel }) => fuel.ignitionDirection === 'down');
-    if (directionalFuels.length > 0) {
-      const below = directionalFuels.filter(({ y: fuelY }) => fuelY === y + 1);
-      const sideways = directionalFuels.filter(({ y: fuelY }) => fuelY === y);
-      candidates = below.length > 0 ? below : (sideways.length > 0 ? sideways : directionalFuels);
-    }
-    const target = candidates[Math.floor(world.random() * candidates.length)];
-    const { fuel } = target;
-    if (fuel.lastIgnitionTick !== world.tick) {
-      fuel.ignitionTicks++;
-      fuel.lastIgnitionTick = world.tick;
-    }
-    if (fuel.ignitionTicks >= fuel.ignitionDelay) {
-      world.set(target.x, target.y, new Fire(fuel.burnRate ?? Fire.lifetime));
-      return;
-    }
-
-    // Keep heating focused fuel, while short-lived flames produced by wood can still rise.
-    if (this.source === 'wood') super.update(x, y, world);
+  update(x, y, world) {
+    updateAcidContact(x, y, world);
+    super.update(x, y, world);
   }
 }
 
 /** Every placeable material, keyed by type. New materials must be added here. */
 export const MATERIALS = {
   stone: Stone,
+  c4: C4,
   wood: Wood,
   metal: Metal,
   sand: Sand,
@@ -645,8 +941,10 @@ export const MATERIALS = {
   water: Water,
   plant: Plant,
   oil: Oil,
+  lava: Lava,
   steam: Steam,
   fire: Fire,
+  acid: Acid,
 };
 
 export function createPixel(type, ...args) {

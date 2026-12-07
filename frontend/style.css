@@ -155,11 +155,20 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px d
 #custom-editor {
   box-sizing: border-box; inset: auto; margin: 0; padding: 0; color: var(--text); background: var(--panel);
   border: 3px solid; border-color: var(--light) var(--dark) var(--dark) var(--light); box-shadow: 0 0 0 1px #000, 6px 6px 0 rgba(0, 0, 0, 0.55);
+  overflow-y: auto;
 }
 #custom-editor h2 { display: flex; justify-content: space-between; align-items: center; }
 #custom-editor h2 button { padding: 0 7px; line-height: 1.4; }
 #custom { display: grid; gap: 8px; }
 #custom label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; font-weight: bold; text-transform: uppercase; }
+#custom label.range-control { display: grid; gap: 4px; }
+#custom label.range-control input[type='range'] { width: 100%; }
+#custom fieldset { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; margin: 0; padding: 7px; border: 1px solid var(--dark); }
+#custom #gravity-options { grid-template-columns: repeat(3, 1fr); }
+#custom #custom-options { grid-template-columns: 1fr; }
+#custom fieldset legend { padding: 0 4px; color: var(--muted); font-size: 10px; font-weight: bold; text-transform: uppercase; }
+#custom fieldset label { justify-content: flex-start; font-size: 10px; }
+#custom fieldset input { flex: 0 0 auto; margin: 0; }
 #custom b { color: var(--accent-hi); }
 #custom input { flex: 1; min-width: 0; }
 input[type='color'] { height: 24px; padding: 0; background: #000; cursor: pointer; border: 2px solid; border-color: var(--dark) var(--light) var(--light) var(--dark); }
@@ -247,6 +256,14 @@ button.gold:not(:disabled):hover { color: #000; background: linear-gradient(#fff
 #gallery-list .note { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 #gallery-list .actions { display: flex; gap: 6px; padding: 0; }
 
+/* First-visit tutorial (src/tutorial.js): a box in the corner, and a pulsing outline on what the step is about */
+#tutorial { position: fixed; right: 16px; bottom: 16px; z-index: 5; width: min(300px, calc(100% - 32px)); box-shadow: 0 10px 36px #000; }
+#tutorial h2 { display: flex; justify-content: space-between; }
+#tutorial p { margin: 0 0 10px; line-height: 1.5; }
+.tutorial-target { outline: 3px solid var(--accent-hi); outline-offset: 2px; animation: tutorial-pulse 0.8s ease-in-out infinite alternate; }
+@keyframes tutorial-pulse { to { outline-color: var(--accent); } }
+@media (prefers-reduced-motion: reduce) { .tutorial-target { animation: none; } }
+
 @media (max-width: 700px) {
   main { width: calc(100% - 24px); }
   .layout { grid-template-columns: 1fr; }
@@ -255,3 +272,9 @@ button.gold:not(:disabled):hover { color: #000; background: linear-gradient(#fff
   .sidebar > section:last-child { grid-column: 1 / -1; }
   #materials, #sizes { grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); }
 }
+
+/* Login bar in the banner */
+#login-bar, #login-status { position: relative; z-index: 1; margin-top: 8px; align-items: center; }
+#login-bar input { font: 13px Tahoma, sans-serif; padding: 4px; color: var(--text); background: #000; border: 2px solid; border-color: var(--dark) var(--light) var(--light) var(--dark); }
+#login-status { color: var(--text); text-shadow: 1px 1px 0 #000; }
+#login-status[hidden], #login-bar[hidden] { display: none; }

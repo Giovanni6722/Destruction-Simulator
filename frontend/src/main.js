@@ -1,12 +1,13 @@
 import { World } from '../../simulation/src/World.js';
 import { MATERIALS, createPixel } from '../../simulation/src/materials/index.js';
-import { ERASE, brushOffsets, brushOutline, paintAt, paintLine } from './brush.js';
+import { BLOW, ERASE, blowDrag, blowHold, brushOffsets, brushOutline, paintAt, paintLine } from './brush.js';
 import { defineCustom } from './custom.js';
 import { createRenderer } from './renderer.js';
 import { setupGallery } from './gallery.js';
 import { setupLocalCreations } from './localCreations.js';
 import { addHoverEffect } from './hover.js';
 import { shortcutFor } from './shortcuts.js';
+import { setupTutorial } from './tutorial.js';
 
 const WIDTH = 120; // default (Medium) canvas size; the backend's creations/materials.py mirrors these two numbers
 const HEIGHT = 90;
@@ -26,10 +27,29 @@ const canvas = $('canvas');
 const ctx = canvas.getContext('2d');
 const state = {
   material: 'sand', brush: 2, shape: 'circle', speed: 1, paused: false,
-  custom: { color: '#b84dff', behavior: 'powder', weight: 2 }, // the editor's starting values match index.html
+  custom: {
+    color: '#b84dff',
+    behavior: 'powder',
+    weight: 2,
+    ignitionDelay: 1,
+    flameLifetime: 50,
+    gravity: 'normal',
+    flammable: false,
+    ignition: false,
+    explosive: false,
+    growth: false,
+    extinguish: false,
+    rustMetal: false,
+    rustable: false,
+    acidDissolvable: true,
+    acidCorrosive: false,
+    acidResistance: 120,
+    dissipate: true,
+    heatable: false,
+  },
 };
 const undoStack = [];
-let stroke = null; // { id, erase, cell } while a pointer is painting
+let stroke = null; // { id, erase, cell, point, blowing } while a pointer is painting
 let hover = null; // the cell under the pointer, where the brush outline is drawn
 let size = SIZES[1]; // the current canvas size (an entry of SIZES)
 let world;
@@ -51,6 +71,7 @@ function selectMaterial(type) {
   state.material = type;
   for (const button of $('materials').children) button.setAttribute('aria-pressed', button.dataset.material === type);
   $('erase').setAttribute('aria-pressed', type === ERASE);
+  $('blow').setAttribute('aria-pressed', type === BLOW);
 }
 
 // One button per material in the engine's registry, so new materials appear automatically.
@@ -64,7 +85,6 @@ for (const [type, { color }] of Object.entries(MATERIALS)) {
   button.append(label);
   button.style.setProperty('--c', color);
   button.dataset.material = type;
-  button.title = `${label.textContent} (${$('materials').children.length + 1})`; // its number key
   button.setAttribute('aria-pressed', type === state.material);
   button.onclick = () => selectMaterial(type);
   addHoverEffect(button, type);
@@ -72,6 +92,7 @@ for (const [type, { color }] of Object.entries(MATERIALS)) {
   $('materials').append(button);
 }
 $('erase').onclick = () => selectMaterial(ERASE);
+$('blow').onclick = () => selectMaterial(BLOW);
 
 // Custom element editor: any change redefines the element and selects it, so the next stroke paints the new version.
 function editCustom(changes) {
@@ -79,17 +100,45 @@ function editCustom(changes) {
   Object.assign(custom, changes);
   defineCustom(custom);
   $('materials').querySelector('[data-material="custom"]').style.setProperty('--c', custom.color);
+  $('custom-color').value = custom.color;
   for (const button of $('behaviors').children) button.setAttribute('aria-pressed', button.dataset.behavior === custom.behavior);
+  for (const input of $('gravity-options').querySelectorAll('input')) {
+    input.checked = input.dataset.gravity === custom.gravity;
+  }
+  for (const input of $('custom-options').querySelectorAll('input')) {
+    input.checked = custom[input.dataset.option];
+  }
+  $('weight').value = custom.weight;
   $('weight').disabled = custom.behavior === 'solid' || custom.behavior === 'gas'; // neither uses weight (see custom.js)
   $('weight-value').textContent = custom.weight;
+  $('ignition-delay').value = custom.ignitionDelay;
+  $('ignition-delay-value').textContent = custom.ignitionDelay;
+  $('ignition-delay').disabled = !custom.flammable && !custom.explosive;
+  $('flame-lifetime').value = custom.flameLifetime;
+  $('flame-lifetime-value').textContent = custom.flameLifetime;
+  $('flame-lifetime').disabled = !custom.flammable || custom.explosive;
+  $('acid-resistance').value = custom.acidResistance;
+  $('acid-resistance-value').textContent = custom.acidResistance;
+  $('acid-resistance').disabled = !custom.acidDissolvable;
   selectMaterial('custom');
 }
 $('custom-color').oninput = (e) => editCustom({ color: e.target.value });
 $('weight').oninput = (e) => editCustom({ weight: Number(e.target.value) });
+$('ignition-delay').oninput = (e) => editCustom({ ignitionDelay: Number(e.target.value) });
+$('flame-lifetime').oninput = (e) => editCustom({ flameLifetime: Number(e.target.value) });
+$('acid-resistance').oninput = (e) => editCustom({ acidResistance: Number(e.target.value) });
 for (const button of $('behaviors').children) button.onclick = () => editCustom({ behavior: button.dataset.behavior });
+for (const input of $('gravity-options').querySelectorAll('input')) {
+  input.onchange = () => {
+    if (input.checked) editCustom({ gravity: input.dataset.gravity });
+  };
+}
+for (const input of $('custom-options').querySelectorAll('input')) {
+  input.onchange = () => editCustom({ [input.dataset.option]: input.checked });
+}
 
 // The editor pops up beside the sidebar, or under the Custom button when there is no room beside it (a phone).
-const EDITOR_WIDTH = 220;
+const EDITOR_WIDTH = 280;
 $('custom-editor').addEventListener('beforetoggle', (e) => {
   if (e.newState !== 'open') return;
   const button = $('materials').querySelector('[data-material="custom"]').getBoundingClientRect();
@@ -126,8 +175,9 @@ setupGallery(() => world, createPixel, (width, height) => {
   pushUndo();
   const fit = SIZES.find((next) => next.width === width && next.height === height);
   if (fit && fit !== size) applySize(fit);
-});
-// The local creations feature saves and loads builds in the browser's localStorage. It also opens on a canvas of the build's own size.
+}, SIZES[1]); // The server only saves Medium builds so far.
+
+// The local creations feature saves and loads builds in the browser's localStorage.
 setupLocalCreations(
   () => world,
   createPixel,
@@ -152,6 +202,7 @@ $('undo').onclick = () => {
   if (snapshot) {
     if (snapshot.size !== size) applySize(snapshot.size);
     snapshot.types.forEach((type, i) => world.set(i % size.width, Math.floor(i / size.width), type && createPixel(type)));
+    world.wind.clear(); // a gust still blowing would push the restored pixels around
   }
   $('undo').disabled = undoStack.length === 0;
 };
@@ -173,19 +224,27 @@ $('pause').onclick = (e) => {
 
 // Keyboard shortcuts (src/shortcuts.js), except while typing in a form or a dialog is open.
 document.onkeydown = (e) => {
-  const action = e.target.closest?.('input:not([type=range]), textarea, select, dialog') ? null : shortcutFor(e);
+  const typing = e.target.closest?.('input:not([type=range]), textarea, select, dialog');
+  const sliding = e.target.type === 'range' && e.key.startsWith('Arrow'); // the brush slider keeps its arrows
+  const action = typing || sliding ? null : shortcutFor(e);
   if (!action) return;
   e.preventDefault();
   if (e.target instanceof HTMLButtonElement) e.target.blur(); // so Space doesn't also press the focused button
   const brush = $('brush');
-  if (action.startsWith('material-')) $('materials').children[action.slice(9) - 1]?.click();
-  else if (action === 'smaller' || action === 'bigger') {
+  if (action.endsWith('-material')) { // up and down move through the whole list, wrapping at the ends
+    const types = [...$('materials').children].map((button) => button.dataset.material);
+    const at = types.indexOf(state.material); // -1 while erasing or blowing: start from the top or bottom
+    const step = action === 'next-material' ? 1 : -1;
+    // selectMaterial, not a click, so passing over Custom doesn't pop its editor open
+    selectMaterial(types[at < 0 ? (step > 0 ? 0 : types.length - 1) : (at + step + types.length) % types.length]);
+  } else if (action === 'smaller' || action === 'bigger') {
     brush.value = Number(brush.value) + (action === 'bigger' ? 1 : -1);
     brush.dispatchEvent(new Event('input'));
-  } else $(action).click(); // 'pause', 'undo' and 'erase' are their buttons' ids
+  } else $(action).click(); // 'pause', 'undo', 'erase' and 'blow' are their buttons' ids
 };
 
 $('show-shortcuts').onclick = () => $('shortcuts-dialog').showModal();
+$('show-tutorial').onclick = setupTutorial(() => ({ world, state })).start; // opens by itself on a first visit
 
 // Save Picture: downloads the canvas at 4x size, with sharp pixels and no brush outline.
 $('save-picture').onclick = () => {
@@ -198,29 +257,38 @@ $('save-picture').onclick = () => {
   Object.assign(document.createElement('a'), { href: picture.toDataURL('image/png'), download: 'destruction-simulator.png' }).click();
 };
 
-// Painting: left button paints the selected material, right button erases.
-const cellAt = (e) => {
+// Painting: left button paints the selected material (or blows, with the blower), right button erases.
+// The pointer's position in cells, fractional, so the blower feels moves smaller than a cell.
+const pointAt = (e) => {
   const rect = canvas.getBoundingClientRect();
-  return [
-    Math.floor(((e.clientX - rect.left) / rect.width) * size.width),
-    Math.floor(((e.clientY - rect.top) / rect.height) * size.height),
-  ];
+  return [((e.clientX - rect.left) / rect.width) * size.width, ((e.clientY - rect.top) / rect.height) * size.height];
 };
-const stamp = () => paintAt(world, ...stroke.cell, stroke.erase ? ERASE : state.material, state.brush, state.shape);
+const cellAt = (e) => pointAt(e).map(Math.floor);
+const tool = () => (stroke.erase ? ERASE : state.material);
+// Held in place, the blower keeps blowing the way it was last dragged; before the first drag it has no direction.
+const stamp = () => {
+  if (tool() !== BLOW) paintAt(world, ...stroke.cell, tool(), state.brush, state.shape);
+  else if (stroke.blowing) blowHold(world, stroke.cell, stroke.blowing, state.brush);
+};
 
 canvas.oncontextmenu = (e) => e.preventDefault();
 canvas.onpointerdown = (e) => {
   if (stroke) return;
   canvas.setPointerCapture(e.pointerId);
   pushUndo(); // one undo step per stroke, saved before it changes anything
-  stroke = { id: e.pointerId, erase: e.button === 2, cell: cellAt(e) };
+  // point and blowing (the last drag direction) are for the blower.
+  stroke = { id: e.pointerId, erase: e.button === 2, cell: cellAt(e), point: pointAt(e), blowing: null };
   stamp();
 };
 canvas.onpointermove = (e) => {
   hover = cellAt(e);
   if (stroke?.id !== e.pointerId) return;
   const cell = hover;
-  paintLine(world, stroke.cell, cell, stroke.erase ? ERASE : state.material, state.brush, state.shape);
+  if (tool() === BLOW) {
+    const point = pointAt(e);
+    stroke.blowing = blowDrag(world, stroke.point, point, state.brush) ?? stroke.blowing;
+    stroke.point = point;
+  } else paintLine(world, stroke.cell, cell, tool(), state.brush, state.shape);
   stroke.cell = cell;
 };
 canvas.onpointerup = canvas.onpointercancel = (e) => { if (stroke?.id === e.pointerId) stroke = null; };
@@ -250,7 +318,7 @@ let windowStart = last;
 function frame(now) {
   const dt = Math.min(now - last, 100);
   last = now;
-  if (stroke) stamp(); // holding still keeps pouring
+  if (stroke) stamp(); // holding still keeps pouring (or blowing)
 
   if (!state.paused) {
     owed += (dt / 1000) * TICKS_PER_SECOND * state.speed;
@@ -261,12 +329,13 @@ function frame(now) {
   }
   // Brush preview: the element is drawn into the empty cells it would fill, then taken out again.
   const erasing = stroke?.erase || state.material === ERASE;
-  const preview = hover && !erasing ? previewPixels() : [];
+  const blowing = !erasing && state.material === BLOW;
+  const preview = hover && !erasing && !blowing ? previewPixels() : [];
   for (const [i, pixel] of preview) world.grid.cells[i] = pixel;
   draw(world);
   for (const [i] of preview) world.grid.cells[i] = null;
-  if (hover) { // a light edge marks it as a preview; erasing shows the whole stamp in red
-    ctx.fillStyle = erasing ? 'rgba(255, 92, 92, 0.4)' : 'rgba(255, 255, 255, 0.3)';
+  if (hover) { // a light edge marks it as a preview; erasing shows the whole stamp in red, blowing a blue edge
+    ctx.fillStyle = erasing ? 'rgba(255, 92, 92, 0.4)' : blowing ? 'rgba(125, 200, 255, 0.6)' : 'rgba(255, 255, 255, 0.3)';
     if (erasing) for (const [dx, dy] of brushOffsets(state.brush, state.shape)) ctx.fillRect(hover[0] + dx, hover[1] + dy, 1, 1);
     for (const [dx, dy] of brushOutline(state.brush, state.shape)) ctx.fillRect(hover[0] + dx, hover[1] + dy, 1, 1);
   }

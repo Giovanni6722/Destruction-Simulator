@@ -75,6 +75,7 @@ The frontend runs 60 ticks per second at 1× speed (¼×, 2× and 4× also avail
 | Snow | Powder | Falls and piles. Floats on water, and water runs off it rather than soaking in. Melts into water after a moment touching anything hot (fire, warm metal, molten glass) or sitting in warm air. Fresh meltwater is ice-cold: for a short while fire touching it goes out instead of boiling it into steam. |
 | Glass | Solid | Clear solid when cold. When hot it's molten: it falls normally but spreads slowly and thickly, levels out or fills its mold, then sets solid as it cools. Reheating softens it again. |
 | Water | Liquid | Falls and levels out. Turns fire into steam. Boils into steam when the heat around it gets high enough. |
+| Acid | Liquid | Flows like water and dissolves materials at different speeds. Glass is immune; metal resists acid until it rusts from another source, then dissolves progressively faster. |
 | Oil | Liquid | Floats on water. Catches fire after a short contact delay. |
 | Steam | Gas | Rises and dissipates. Can rise through water and sand. |
 | Fire | Gas | Rises and burns out. Ignites flammable materials. |
