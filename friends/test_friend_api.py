@@ -1,7 +1,8 @@
 from accounts.tests import MongoTestCase
 from friends.mongo import (
     send_friend_request,
-    accept_friend_request
+    accept_friend_request,
+    reject_friend_request
 )
 
 
@@ -157,3 +158,37 @@ class FriendAPITests(MongoTestCase):
         )
 
         self.assertEqual(response.status_code, 401)
+
+    def test_resend_rejected_request(self):
+        request = send_friend_request(self.id1, self.id2)
+        reject_friend_request(request["_id"], self.id2)
+
+        self.log_in("user1")
+
+        response = self.client.post(
+            "/api/friends/requests/send/",
+            {"recipient_id": self.id2},
+            content_type="application/json"
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["status"], "pending")
+        self.assertEqual(response.json()["id"], str(request["_id"]))
+
+    def test_reverse_rejected_request(self):
+        request = send_friend_request(self.id1, self.id2)
+        reject_friend_request(request["_id"], self.id2)
+
+        self.log_in("user2")
+
+        response = self.client.post(
+            "/api/friends/requests/send/",
+            {"recipient_id": self.id1},
+            content_type="application/json"
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["status"], "pending")
+        self.assertEqual(response.json()["requester_id"], self.id2)
+        self.assertEqual(response.json()["recipient_id"], self.id1)
+        self.assertEqual(response.json()["id"], str(request["_id"]))    
