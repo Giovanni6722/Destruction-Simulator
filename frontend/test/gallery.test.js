@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { createPixel } from '../../simulation/src/materials/index.js';
-import { setupGallery, shareLink } from '../src/gallery.js';
+import { postProblem, setupGallery, shareLink } from '../src/gallery.js';
 
 // A fake page with only the elements gallery.js touches, and a fake fetch that records
 // every build sent to the server. The frontend has no npm packages, so there is no jsdom.
@@ -32,7 +32,7 @@ const build = (id, cells, moderation_status = 'approved') => ({
 });
 const SAVED = { lake: build('lake', ['water', null, null, 'sand']) };
 
-function setup({ verdict = 'approved', createResponses, search } = {}) {
+function setup({ verdict = 'approved', createResponses, search, postSize } = {}) {
   const page = Object.fromEntries(IDS.map((id) => [id, fakeElement()]));
   page['post-form'].values = { title: 'Sand castle', description: 'yurrr' };
   const posted = [];
@@ -65,7 +65,7 @@ function setup({ verdict = 'approved', createResponses, search } = {}) {
   let world = fakeWorld();
   let undoSteps = 0;
   const loads = [];
-  const { shared } = setupGallery(() => world, createPixel, (width, height) => { undoSteps++; loads.push([width, height]); });
+  const { shared } = setupGallery(() => world, createPixel, (width, height) => { undoSteps++; loads.push([width, height]); }, postSize);
 
   return {
     page,
@@ -220,4 +220,22 @@ test('loading a build tells the page the build\'s canvas size before painting it
   const gallery = setup({ search: '?build=lake' });
   await gallery.shared;
   assert.deepEqual(gallery.loads, [[2, 2]]);
+});
+
+test('only the server\'s canvas size and built-in elements can be posted', () => {
+  const MEDIUM = { name: 'Medium', width: 120, height: 90 };
+  const canvas = (width, height, ...types) => ({ width, height, grid: { cells: types.map((type) => type && { type }) } });
+  assert.equal(postProblem(canvas(120, 90, 'sand', null), MEDIUM), null);
+  assert.match(postProblem(canvas(160, 120, 'sand'), MEDIUM), /Only Medium \(120×90\).*this one is 160×120/);
+  assert.match(postProblem(canvas(120, 90, 'custom', 'sand', 'custom'), MEDIUM), /Erase the 2 Custom cells/);
+});
+
+test('a build the server would refuse says why when the dialog opens, and Post stays off', async () => {
+  const gallery = setup({ postSize: { name: 'Medium', width: 120, height: 90 } }); // the fake canvas is 2×2
+  await gallery.openPostDialog();
+  assert.equal(gallery.page['post-message'].className, 'message bad');
+  assert.equal(gallery.page['post-submit'].disabled, true);
+  assert.equal(gallery.page['login-fields'].hidden, true, 'no point logging in for a build that cannot be posted');
+  await gallery.clickPost();
+  assert.equal(gallery.posted.length, 0);
 });

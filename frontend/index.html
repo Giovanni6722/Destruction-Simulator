@@ -59,6 +59,7 @@
               <button id="browse-builds">Browse Builds</button>
               <button id="save-picture" title="Download the canvas as a PNG">Save Picture</button>
               <button id="show-shortcuts" title="Keyboard shortcuts">Shortcuts</button>
+              <button id="show-tutorial" title="Play the tutorial again">Tutorial</button>
             </div>
           </section>
           <div class="screen">
@@ -120,12 +121,22 @@
           <tr><td><kbd>Ctrl</kbd> + <kbd>Z</kbd></td><td>Undo</td></tr>
           <tr><td><kbd>E</kbd></td><td>Erase</td></tr>
           <tr><td><kbd>B</kbd></td><td>Blow (drag to push cells)</td></tr>
-          <tr><td><kbd>1</kbd> – <kbd>9</kbd></td><td>Pick an element, in list order</td></tr>
+          <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Previous / next element</td></tr>
           <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Smaller / bigger brush</td></tr>
         </table>
         <button type="button" data-close>Close</button>
       </div>
     </dialog>
+    <aside id="tutorial" class="panel" aria-labelledby="tutorial-heading" hidden>
+      <h2 id="tutorial-heading">First time here? <span id="tutorial-step"></span></h2>
+      <div>
+        <p id="tutorial-text" aria-live="polite"></p>
+        <div class="toolbar">
+          <button type="button" id="tutorial-next" class="gold">Next</button>
+          <button type="button" id="tutorial-skip">Skip tutorial</button>
+        </div>
+      </div>
+    </aside>
     <script type="module" src="src/main.js"></script>
   </body>
 </html>

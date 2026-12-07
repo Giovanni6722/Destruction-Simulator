@@ -247,6 +247,14 @@ button.gold:not(:disabled):hover { color: #000; background: linear-gradient(#fff
 #gallery-list .note { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 #gallery-list .actions { display: flex; gap: 6px; padding: 0; }
 
+/* First-visit tutorial (src/tutorial.js): a box in the corner, and a pulsing outline on what the step is about */
+#tutorial { position: fixed; right: 16px; bottom: 16px; z-index: 5; width: min(300px, calc(100% - 32px)); box-shadow: 0 10px 36px #000; }
+#tutorial h2 { display: flex; justify-content: space-between; }
+#tutorial p { margin: 0 0 10px; line-height: 1.5; }
+.tutorial-target { outline: 3px solid var(--accent-hi); outline-offset: 2px; animation: tutorial-pulse 0.8s ease-in-out infinite alternate; }
+@keyframes tutorial-pulse { to { outline-color: var(--accent); } }
+@media (prefers-reduced-motion: reduce) { .tutorial-target { animation: none; } }
+
 @media (max-width: 700px) {
   main { width: calc(100% - 24px); }
   .layout { grid-template-columns: 1fr; }
