@@ -583,72 +583,82 @@ export class Plant extends Solid {
   get waterRequired() { return this._waterRequired; }
 
   update(x, y, world) {
+    const { width, height, cells } = world.grid;
     const component = this.findComponent(x, y, world);
-    const leader = component.leader;
-    if (leader.x !== x || leader.y !== y) return;
+    if (component.leader !== y * width + x) return;
 
-    const storedWater = Math.max(...component.map(({ pixel }) => pixel.growthWater));
+    let storedWater = 0;
+    for (const pixel of component.pixels) storedWater = Math.max(storedWater, pixel.growthWater);
     const waterCells = new Set();
-    for (const { x: cellX, y: cellY } of component) {
-      for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
-        const waterX = cellX + dx;
-        const waterY = cellY + dy;
-        if (world.get(waterX, waterY)?.type === 'water') waterCells.add(`${waterX},${waterY}`);
-      }
+    for (const i of component) {
+      const cellX = i % width;
+      if (i >= width && cells[i - width]?.type === 'water') waterCells.add(i - width);
+      if (cellX + 1 < width && cells[i + 1]?.type === 'water') waterCells.add(i + 1);
+      if (i + width < cells.length && cells[i + width]?.type === 'water') waterCells.add(i + width);
+      if (cellX > 0 && cells[i - 1]?.type === 'water') waterCells.add(i - 1);
     }
 
     const growthWater = storedWater + waterCells.size;
-    for (const { pixel } of component) pixel.growthWater = growthWater;
+    for (const pixel of component.pixels) pixel.growthWater = growthWater;
     if (growthWater < this.waterRequired) return;
 
+    const [gx, gy] = this.growthDirection;
     const targets = [];
-    const seenTargets = new Set();
-    for (const { x: cellX, y: cellY } of component) {
-      const targetX = cellX + this.growthDirection[0];
-      const targetY = cellY + this.growthDirection[1];
-      const key = `${targetX},${targetY}`;
-      if (!seenTargets.has(key) && world.isEmpty(targetX, targetY)) {
-        seenTargets.add(key);
-        targets.push([targetX, targetY]);
-      }
+    for (const i of component) {
+      const targetX = (i % width) + gx;
+      const targetY = Math.floor(i / width) + gy;
+      if (targetX < 0 || targetY < 0 || targetX >= width || targetY >= height) continue;
+      const target = targetY * width + targetX;
+      if (cells[target] === null) targets.push(target);
     }
     if (targets.length === 0) return;
 
-    const [targetX, targetY] = targets[Math.floor(world.random() * targets.length)];
+    const target = targets[Math.floor(world.random() * targets.length)];
     const newPlant = new this.constructor({
       burnRate: this.burnRate,
       growthDirection: this.growthDirection,
       waterRequired: this.waterRequired,
     });
-    for (const key of [...waterCells].slice(0, this.waterRequired)) {
-      const [waterX, waterY] = key.split(',').map(Number);
-      world.set(waterX, waterY, null);
+    let used = 0;
+    for (const i of waterCells) {
+      if (used++ >= this.waterRequired) break;
+      cells[i] = null;
     }
     newPlant.growthWater = 0;
-    world.set(targetX, targetY, newPlant);
-    for (const { pixel } of component) pixel.growthWater = newPlant.growthWater;
+    cells[target] = newPlant;
+    for (const pixel of component.pixels) pixel.growthWater = 0;
+    world.plantStamp[target] = world.tick;
+    world.plantComponentId[target] = world.plantComponentId[component.leader];
   }
 
   findComponent(x, y, world) {
-    const key = `${x},${y}`;
-    const cached = world.plantComponents.get(key);
-    if (cached) return cached;
+    const { width, cells } = world.grid;
+    const { plantStamp: stamp, plantComponentId: ids, plantComponentList: list, tick } = world;
+    const start = y * width + x;
+    if (stamp[start] === tick) return list[ids[start]];
 
+    const id = list.length;
     const component = [];
-    const pending = [[x, y]];
-    const visited = new Set();
+    const pixels = [];
+    let leader = start;
+    const pending = [start];
     while (pending.length > 0) {
-      const [cellX, cellY] = pending.pop();
-      const key = `${cellX},${cellY}`;
-      if (visited.has(key) || world.get(cellX, cellY)?.type !== this.type) continue;
-      visited.add(key);
-      component.push({ x: cellX, y: cellY, pixel: world.get(cellX, cellY) });
-      pending.push([cellX - 1, cellY], [cellX + 1, cellY], [cellX, cellY - 1], [cellX, cellY + 1]);
+      const i = pending.pop();
+      if (stamp[i] === tick || cells[i]?.type !== this.type) continue;
+      stamp[i] = tick;
+      ids[i] = id;
+      component.push(i);
+      pixels.push(cells[i]);
+      if (i < leader) leader = i;
+      const cellX = i % width;
+      if (cellX > 0) pending.push(i - 1);
+      if (cellX + 1 < width) pending.push(i + 1);
+      if (i >= width) pending.push(i - width);
+      if (i + width < cells.length) pending.push(i + width);
     }
-    component.leader = component.reduce((best, cell) => (
-      cell.y < best.y || (cell.y === best.y && cell.x < best.x) ? cell : best
-    ));
-    for (const cell of component) world.plantComponents.set(`${cell.x},${cell.y}`, component);
+    component.leader = leader;
+    component.pixels = pixels;
+    list.push(component);
     return component;
   }
 }

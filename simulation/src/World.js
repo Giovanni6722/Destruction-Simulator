@@ -8,7 +8,9 @@ export class World {
     this.grid = new Grid(width, height);
     this.tick = 0;
     this.random = createRandom(seed);
-    this.plantComponents = new Map();
+    this.plantStamp = new Int32Array(width * height).fill(-1);
+    this.plantComponentId = new Int32Array(width * height);
+    this.plantComponentList = [];
     this.heat = new HeatField(width, height);
     this.wind = new WindField(width, height);
     // Set by tryMove when it displaces a pixel that hasn't updated this tick.
@@ -25,7 +27,7 @@ export class World {
   /** Advances the whole world by one tick. */
   step() {
     this.tick++;
-    this.plantComponents.clear();
+    this.plantComponentList = [];
     this.metalHeatSnapshot = new Map();
     const { cells, width } = this.grid;
     const metal = [];
