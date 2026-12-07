@@ -1,11 +1,21 @@
 const BACKGROUND = '#0b0d12';
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-const mix = (a, b, t) => a.map((value, i) => Math.round(value + (b[i] - value) * t));
+const mix = (a, b, t) => [
+  Math.round(a[0] + (b[0] - a[0]) * t),
+  Math.round(a[1] + (b[1] - a[1]) * t),
+  Math.round(a[2] + (b[2] - a[2]) * t),
+];
 
 // Flame gradient from the hot base to the cooling tips: yellow, gold, orange, red, dark red.
 const FLAME = ['#ffe34d', '#ffb627', '#ff7a1a', '#ec3d17', '#a81b0e'].map(rgb);
 const EMBER = rgb('#ff7a1a'); // the glow fire casts on the empty cells around it
 const GLOW_RADIUS = 2;
+const GLOW_SIDE = 2 * GLOW_RADIUS + 1;
+const GLOW_STRENGTH = Float64Array.from({ length: GLOW_SIDE * GLOW_SIDE }, (_, k) => {
+  const dx = (k % GLOW_SIDE) - GLOW_RADIUS;
+  const dy = Math.floor(k / GLOW_SIDE) - GLOW_RADIUS;
+  return 1 - Math.hypot(dx, dy) / (GLOW_RADIUS + 1);
+});
 const HEAT_HAZE = rgb('#d9461c'); // hot air (near fire, hot metal or molten glass, or inside an oven) glows faintly
 const HAZE_MIN = 30; // air cooler than this isn't tinted
 const HAZE_FULL = 350; // air this hot gets the full tint
@@ -74,8 +84,9 @@ const typeAt = (world, x, y) => {
 export function fireColor(world, x, y, pixel, flicker) {
   // Fire or fuel in the 3 cells under this one. Rising fire leaves gaps, so a gap doesn't stop the count.
   let depth = 0;
-  for (let dy = 1; dy <= 3; dy++) {
-    const below = world.get(x, y + dy);
+  const { width, height, cells } = world.grid;
+  for (let dy = 1; dy <= 3 && y + dy < height; dy++) {
+    const below = cells[(y + dy) * width + x];
     if (below?.type === 'fire' || below?.flammable) depth++;
   }
   const tip = typeAt(world, x, y - 1) !== 'fire' && typeAt(world, x, y - 2) !== 'fire';
@@ -203,20 +214,27 @@ export function createRenderer(ctx, width, height, random = Math.random) {
     // Waves, flicker and glow follow the simulation clock, so they freeze while paused and keep pace with the speed.
     const frame = world.tick;
     const cells = world.grid.cells;
-    glow.fill(0);
+    let fires = 0;
+    let empties = 0;
     for (let i = 0; i < cells.length; i++) {
       const pixel = cells[i];
-      if (pixel?.type !== 'fire') continue;
+      if (pixel === null) empties++;
+      else if (pixel.type === 'fire') fires++;
+    }
+    glow.fill(0);
+    const fromFires = fires <= empties;
+    for (let i = 0; i < cells.length; i++) {
+      const pixel = cells[i];
+      if (fromFires ? pixel?.type !== 'fire' : pixel !== null) continue;
       const x = i % width;
       const y = (i - x) / width;
-      for (let dy = -GLOW_RADIUS; dy <= GLOW_RADIUS; dy++) {
-        for (let dx = -GLOW_RADIUS; dx <= GLOW_RADIUS; dx++) {
-          const gx = x + dx;
-          const gy = y + dy;
-          if (gx < 0 || gy < 0 || gx >= width || gy >= height) continue;
-          const j = gy * width + gx;
-          glow[j] = Math.max(glow[j], 1 - Math.hypot(dx, dy) / (GLOW_RADIUS + 1));
-        }
+      for (let k = 0; k < GLOW_STRENGTH.length; k++) {
+        const gx = x + (k % GLOW_SIDE) - GLOW_RADIUS;
+        const gy = y + Math.floor(k / GLOW_SIDE) - GLOW_RADIUS;
+        if (gx < 0 || gy < 0 || gx >= width || gy >= height) continue;
+        const j = gy * width + gx;
+        if (fromFires) glow[j] = Math.max(glow[j], GLOW_STRENGTH[k]);
+        else if (cells[j]?.type === 'fire') glow[i] = Math.max(glow[i], GLOW_STRENGTH[k]);
       }
     }
 

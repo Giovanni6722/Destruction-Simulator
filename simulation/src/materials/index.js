@@ -205,16 +205,16 @@ const FUEL_NEIGHBORS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 
 function igniteNearbyFuel(source, x, y, world) {
   const neighbors = FUEL_NEIGHBORS;
-  const fuels = [];
+  let fuels = null;
   for (const [dx, dy] of neighbors) {
     const fuelX = x + dx;
     const fuelY = y + dy;
     const fuel = world.get(fuelX, fuelY);
     if (!fuel?.flammable || (source === 'c4' && fuel.blastMotion)) continue;
-    fuels.push({ fuel, x: fuelX, y: fuelY });
+    (fuels ??= []).push({ fuel, x: fuelX, y: fuelY });
   }
 
-  if (fuels.length === 0) return true;
+  if (fuels === null) return true;
 
   for (const target of fuels) {
     const { fuel } = target;
@@ -905,6 +905,10 @@ export class Steam extends Gas {
   static lifetime = 100;
 }
 
+const isC4Flame = (pixel) => pixel?.type === 'fire' && pixel.source === 'c4';
+
+const C4_DETOURS = { [-1]: [[-1, -1], [1, -1], [-1, 0], [1, 0]], 1: [[1, -1], [-1, -1], [1, 0], [-1, 0]] };
+
 export class Fire extends FireCategory {
   static type = 'fire';
   static symbol = 'f';
@@ -918,6 +922,8 @@ export class Fire extends FireCategory {
   constructor(lifetime, source = null) {
     super(lifetime);
     this.source = source;
+    this.blastWave = null;
+    this.blastDriftDirection = undefined;
   }
 
   canDisplace(other, rising = false) {
@@ -928,22 +934,28 @@ export class Fire extends FireCategory {
   }
 
   tryC4Move(x, y, targetX, targetY, world) {
-    if (world.get(targetX, targetY)?.source === 'c4') return false;
+    if (isC4Flame(world.get(targetX, targetY))) return false;
     return world.tryMove(x, y, targetX, targetY);
   }
 
   updateAsGas(x, y, world) {
     if (this.source === 'c4') {
       const direction = this.blastDriftDirection || (world.random() < 0.5 ? -1 : 1);
-      for (const [dx, dy] of [[0, -1], [direction, -1], [-direction, -1]]) {
-        if (!this.tryC4Move(x, y, x + dx, y + dy, world)) continue;
-        return;
+      const { width, cells } = world.grid;
+      const above = y - 1;
+      for (let move = 0; move < 3 && above >= 0; move++) {
+        const targetX = x + (move === 0 ? 0 : move === 1 ? direction : -direction);
+        if (targetX < 0 || targetX >= width) continue;
+        if (isC4Flame(cells[above * width + targetX])) continue;
+        if (world.tryMove(x, y, targetX, above)) return;
       }
 
-      for (const driftX of [direction, -direction]) {
+      for (let side = 0; side < 2; side++) {
+        const driftX = side === 0 ? direction : -direction;
         for (let distance = 1; distance <= C4.flameSpreadDistance; distance++) {
           const targetX = x + driftX * distance;
-          const target = world.get(targetX, y);
+          if (targetX < 0 || targetX >= width) break;
+          const target = cells[y * width + targetX];
           if (target === null) {
             if (this.tryC4Move(x, y, targetX, y, world)) {
               this.blastDriftDirection = driftX;
@@ -951,7 +963,7 @@ export class Fire extends FireCategory {
             }
             break;
           }
-          if (target?.source === 'c4') continue;
+          if (isC4Flame(target)) continue;
           if (target?.type === 'fire') {
             if (this.tryC4Move(x, y, targetX, y, world)) return;
             continue;
@@ -974,8 +986,6 @@ export class Fire extends FireCategory {
       }
     }
 
-    const neighbors = [[0, -1], [1, 0], [0, 1], [-1, 0]];
-
     if (this.blastWave) {
       const { dx, dy } = this.blastWave;
       if (this.tryC4Move(x, y, x + dx, y + dy, world)) {
@@ -985,8 +995,7 @@ export class Fire extends FireCategory {
       }
       if (this.source === 'c4' && dy === -1) {
         const direction = this.blastDriftDirection ?? (world.random() < 0.5 ? -1 : 1);
-        const detours = [[direction, -1], [-direction, -1], [direction, 0], [-direction, 0]];
-        for (const [driftX, driftY] of detours) {
+        for (const [driftX, driftY] of C4_DETOURS[direction]) {
           if (!this.tryC4Move(x, y, x + driftX, y + driftY, world)) continue;
           this.blastDriftDirection = direction;
           this.blastWave.steps--;
@@ -997,15 +1006,17 @@ export class Fire extends FireCategory {
       this.blastWave = null;
     }
 
-    for (const [dx, dy] of neighbors) {
-      const waterX = x + dx;
-      const waterY = y + dy;
-      const water = world.get(waterX, waterY);
-      if (!water?.extinguishing || this.source === 'c4') continue;
+    if (this.source !== 'c4') {
+      for (const [dx, dy] of FUEL_NEIGHBORS) {
+        const waterX = x + dx;
+        const waterY = y + dy;
+        const water = world.get(waterX, waterY);
+        if (!water?.extinguishing) continue;
 
-      if (water.chill === 0) world.set(waterX, waterY, new Steam());
-      world.set(x, y, null);
-      return;
+        if (water.chill === 0) world.set(waterX, waterY, new Steam());
+        world.set(x, y, null);
+        return;
+      }
     }
 
     const shouldMove = igniteNearbyFuel(this.source, x, y, world);

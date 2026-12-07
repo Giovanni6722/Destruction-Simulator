@@ -68,6 +68,8 @@ export class Pixel {
     this.heatCapacity = material.heatCapacity;
     this.heatable = material.heatable;
     this.blastMotion = null;
+    this.renderSeed = undefined;
+    this.sandLook = undefined;
     // Tick on which this pixel last ran update(); guarantees one update per tick.
     this.lastUpdatedTick = -1;
     this.ignitionTicks = 0;
