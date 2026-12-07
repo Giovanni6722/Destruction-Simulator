@@ -110,8 +110,10 @@ function igniteFuel(world, x, y, fuel) {
   world.set(x, y, new Fire(fuel.burnRate ?? Fire.lifetime));
 }
 
+const FUEL_NEIGHBORS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+
 function igniteNearbyFuel(source, x, y, world) {
-  const neighbors = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+  const neighbors = FUEL_NEIGHBORS;
   const fuels = [];
   for (const [dx, dy] of neighbors) {
     const fuelX = x + dx;
@@ -784,13 +786,18 @@ export class Lava extends Liquid {
   }
 
   update(x, y, world) {
-    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
-      if (world.get(x + dx, y + dy)?.type !== 'water') continue;
+    const { width, height, cells } = world.grid;
+    const i = y * width + x;
+    const up = y > 0 ? cells[i - width] : null;
+    const right = x + 1 < width ? cells[i + 1] : null;
+    const down = y + 1 < height ? cells[i + width] : null;
+    const left = x > 0 ? cells[i - 1] : null;
+    if (up?.type === 'water' || right?.type === 'water' || down?.type === 'water' || left?.type === 'water') {
       world.set(x, y, new Stone());
       return;
     }
 
-    igniteNearbyFuel(null, x, y, world);
+    if (up?.flammable || right?.flammable || down?.flammable || left?.flammable) igniteNearbyFuel(null, x, y, world);
     super.update(x, y, world);
   }
 }
