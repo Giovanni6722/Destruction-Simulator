@@ -10,6 +10,14 @@
     <main>
       <header class="banner">
         <h1>Destruction Simulator</h1>
+        <form id="login-bar" class="toolbar" aria-label="Log in">
+          <input id="login-username" name="username" placeholder="Username" autocomplete="username" aria-label="Username" required />
+          <input id="login-password" name="password" type="password" placeholder="Password" autocomplete="current-password" aria-label="Password" required />
+          <button type="submit" id="login-submit" class="gold">Log in</button>
+          <button type="button" id="create-account">Create account</button>
+          <p id="login-message" class="message" role="status" aria-live="polite"></p>
+        </form>
+        <p id="login-status" class="toolbar" hidden><b id="login-name"></b> <button type="button" id="logout">Log out</button></p>
       </header>
       <div class="layout">
         <aside class="sidebar" aria-label="Drawing tools">
@@ -138,6 +146,20 @@
         </div>
       </form>
     </dialog>
+    <dialog id="account-dialog" class="panel" aria-labelledby="account-heading">
+      <h2 id="account-heading">Create account</h2>
+      <form id="account-form">
+        <label>Username <input name="username" maxlength="25" autocomplete="username" required /></label>
+        <label>Email <input name="email" type="email" autocomplete="email" required /></label>
+        <label>Password <input name="password" type="password" autocomplete="new-password" required /></label>
+        <label>Confirm password <input name="confirm" type="password" autocomplete="new-password" required /></label>
+        <p id="account-message" class="message" role="status" aria-live="polite"></p>
+        <div class="toolbar">
+          <button type="submit" id="account-submit" class="gold">Create account</button>
+          <button type="button" data-close>Close</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="gallery-dialog" class="panel" aria-labelledby="gallery-heading">
       <h2 id="gallery-heading">Builds gallery</h2>
       <div>
@@ -170,5 +192,6 @@
       </div>
     </aside>
     <script type="module" src="src/main.js"></script>
+    <script type="module" src="src/auth.js"></script>
   </body>
 </html>
