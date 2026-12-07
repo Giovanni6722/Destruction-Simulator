@@ -19,6 +19,7 @@ const SIZES = [
 ];
 const TICKS_PER_SECOND = 60; // engine ticks per second at 1x speed
 const MAX_TICKS_PER_FRAME = 3;
+const SIM_BUDGET_MS = 10;
 const MAX_UNDO = 30;
 
 const $ = (id) => document.getElementById(id);
@@ -300,6 +301,7 @@ let last = performance.now();
 let owed = 0;
 let frames = 0;
 let windowStart = last;
+let tickCost = 0;
 let tickMs = 0;
 let drawMs = 0;
 
@@ -311,11 +313,14 @@ function frame(now) {
   if (!state.paused) {
     owed += (dt / 1000) * TICKS_PER_SECOND * state.speed;
     const whole = Math.floor(owed);
-    const ticks = Math.min(whole, MAX_TICKS_PER_FRAME);
-    owed = whole > MAX_TICKS_PER_FRAME ? 0 : owed - ticks;
+    const maxTicks = Math.max(1, Math.min(MAX_TICKS_PER_FRAME, Math.floor(SIM_BUDGET_MS / tickCost)));
+    const ticks = Math.min(whole, maxTicks);
+    owed = whole > maxTicks ? 0 : owed - ticks;
     const tickStart = performance.now();
     for (let i = 0; i < ticks; i++) world.step();
-    tickMs += performance.now() - tickStart;
+    const spent = performance.now() - tickStart;
+    tickMs += spent;
+    if (ticks > 0) tickCost = spent / ticks;
   }
   // Brush preview: the element is drawn into the empty cells it would fill, then taken out again.
   const erasing = stroke?.erase || state.material === ERASE;
