@@ -62,7 +62,10 @@ export function gradient(stops, t) {
   return mix(stops[i], stops[i + 1], position - i);
 }
 
-const typeAt = (world, x, y) => world.get(x, y)?.type;
+const typeAt = (world, x, y) => {
+  const { width, height, cells } = world.grid;
+  return x < 0 || y < 0 || x >= width || y >= height ? undefined : cells[y * width + x]?.type;
+};
 
 /**
  * Fire is hottest (yellow) low in a flame and while fresh, and coolest (red) at the tips and as it
@@ -83,14 +86,18 @@ export function fireColor(world, x, y, pixel, flicker) {
 
 /** Plants are drawn as twisted vines: a dark outline down wide stems, leaves dotted along the edges. */
 export function vineColor(world, x, y, seed) {
-  const isPlant = (dx, dy) => typeAt(world, x + dx, y + dy) === 'plant';
+  const { width, height, cells } = world.grid;
+  const plantAt = (cx, cy) => cx >= 0 && cy >= 0 && cx < width && cy < height && cells[cy * width + cx]?.type === 'plant';
+  const l1 = plantAt(x - 1, y);
+  const r1 = plantAt(x + 1, y);
+  const u1 = plantAt(x, y - 1);
+  const d1 = plantAt(x, y + 1);
+  const edge = !l1 || !r1 || !u1 || !d1;
+  if (edge && seed < LEAF_CHANCE) return seed < LEAF_CHANCE / 3 ? VINE.leafVein : VINE.leaf;
   // An edge of a stem at least 3 cells thick along this direction (dx, dy) gets the outline,
   // so thin vines keep their strand colors.
-  const thickEdge = (dx, dy) => (!isPlant(-dx, -dy) && isPlant(dx, dy) && isPlant(2 * dx, 2 * dy))
-    || (!isPlant(dx, dy) && isPlant(-dx, -dy) && isPlant(-2 * dx, -2 * dy));
-  const edge = !isPlant(-1, 0) || !isPlant(1, 0) || !isPlant(0, -1) || !isPlant(0, 1);
-  if (edge && seed < LEAF_CHANCE) return seed < LEAF_CHANCE / 3 ? VINE.leafVein : VINE.leaf;
-  if (thickEdge(1, 0) || thickEdge(0, 1)) return VINE.outline;
+  if ((!l1 && r1 && plantAt(x + 2, y)) || (!r1 && l1 && plantAt(x - 2, y))) return VINE.outline;
+  if ((!u1 && d1 && plantAt(x, y + 2)) || (!d1 && u1 && plantAt(x, y - 2))) return VINE.outline;
   // Diagonal bands make the strands look twisted around each other.
   return VINE.strands[(x + y) & 3];
 }
@@ -99,8 +106,9 @@ export function vineColor(world, x, y, seed) {
  * Water is aqua at the surface and darkens to navy with depth, crossed by light wave streaks
  * that drift sideways over time (frame).
  */
-export function waterColor(world, x, y, frame) {
+export function waterColor(world, x, y, frame, depths = null) {
   const depthAt = (column) => { // water cells stacked above (column, y)
+    if (depths) return depths[y * world.width + column];
     let depth = 0;
     while (depth < SEA_DEPTH && typeAt(world, column, y - depth - 1) === 'water') depth++;
     return depth;
@@ -180,21 +188,18 @@ export function createRenderer(ctx, width, height, random = Math.random) {
     return colors.get(pixel.color);
   };
   // A fixed random number per pixel: picks which vine cells are leaves and offsets each flame's flicker.
-  const seeds = new WeakMap();
-  const seedOf = (pixel) => {
-    if (!seeds.has(pixel)) seeds.set(pixel, random());
-    return seeds.get(pixel);
-  };
-  const sandLooks = new WeakMap(); // each sand grain's dry color, fixed when it is first drawn
+  const seedOf = (pixel) => (pixel.renderSeed ??= random());
   const glow = new Float32Array(width * height);
+  const waterDepths = new Uint8Array(width * height);
 
   return (world) => {
     // Waves, flicker and glow follow the simulation clock, so they freeze while paused and keep pace with the speed.
     const frame = world.tick;
     const cells = world.grid.cells;
     glow.fill(0);
-    cells.forEach((pixel, i) => {
-      if (pixel?.type !== 'fire') return;
+    for (let i = 0; i < cells.length; i++) {
+      const pixel = cells[i];
+      if (pixel?.type !== 'fire') continue;
       const x = i % width;
       const y = (i - x) / width;
       for (let dy = -GLOW_RADIUS; dy <= GLOW_RADIUS; dy++) {
@@ -206,10 +211,16 @@ export function createRenderer(ctx, width, height, random = Math.random) {
           glow[j] = Math.max(glow[j], 1 - Math.hypot(dx, dy) / (GLOW_RADIUS + 1));
         }
       }
-    });
+    }
+
+    for (let i = width; i < cells.length; i++) {
+      waterDepths[i] = cells[i - width]?.type === 'water' ? Math.min(SEA_DEPTH, waterDepths[i - width] + 1) : 0;
+    }
 
     const pulse = 0.25 + 0.08 * Math.sin(frame * 0.2);
-    cells.forEach((pixel, i) => {
+    const data = image.data;
+    for (let i = 0; i < cells.length; i++) {
+      const pixel = cells[i];
       const x = i % width;
       const y = (i - x) / width;
       let color = background;
@@ -218,12 +229,12 @@ export function createRenderer(ctx, width, height, random = Math.random) {
         color = fireColor(world, x, y, pixel, flicker);
       } else if (pixel?.type === 'sand') {
         // A grain keeps the ripple color of where it was first drawn, so the texture doesn't shift as it falls.
-        if (!sandLooks.has(pixel)) sandLooks.set(pixel, sandRipple(x, y, seedOf(pixel)));
-        color = sandColor(world, x, y, seedOf(pixel), sandLooks.get(pixel));
+        pixel.sandLook ??= sandRipple(x, y, seedOf(pixel));
+        color = sandColor(world, x, y, pixel.renderSeed, pixel.sandLook);
       } else if (pixel?.type === 'stone') {
         color = stoneColor(x, y);
       } else if (pixel?.type === 'water') {
-        color = waterColor(world, x, y, frame);
+        color = waterColor(world, x, y, frame, waterDepths);
       } else if (pixel?.type === 'plant') {
         color = vineColor(world, x, y, seedOf(pixel));
       } else if (pixel?.type === 'glass' && !pixel.isMolten) {
@@ -236,8 +247,12 @@ export function createRenderer(ctx, width, height, random = Math.random) {
         if (haze > 0) color = mix(background, HEAT_HAZE, haze);
         if (glow[i] > 0) color = mix(color, EMBER, glow[i] * pulse);
       }
-      image.data.set([color[0], color[1], color[2], 255], i * 4);
-    });
+      const o = i * 4;
+      data[o] = color[0];
+      data[o + 1] = color[1];
+      data[o + 2] = color[2];
+      data[o + 3] = 255;
+    }
     ctx.putImageData(image, 0, 0);
   };
 }
