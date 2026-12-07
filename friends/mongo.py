@@ -59,9 +59,7 @@ def send_friend_request(requester_id, recipient_id):
         raise ValueError("You cannot add yourself as a friend.")
 
     pair_key = get_pair_key(requester_id, recipient_id)
-
-    if friends_collection().find_one({"pair_key": pair_key}):
-        raise ValueError("A friendship or request already exists.")
+    friends = friends_collection()
 
     now = datetime.now(timezone.utc)
 
@@ -74,7 +72,22 @@ def send_friend_request(requester_id, recipient_id):
         "updated_at": now
     }
 
-    friends_collection().insert_one(request)
+    existing = friends.find_one_and_update(
+    {
+        "pair_key": pair_key,
+        "status": "rejected"
+    },
+    {"$set": request},
+    return_document=ReturnDocument.AFTER    
+    )
+
+    if existing is not None:
+        return existing
+
+    if friends.find_one({"pair_key": pair_key}):
+        raise ValueError("A friendship or request already exists.")
+
+    friends.insert_one(request)
     return request
 
 
