@@ -122,6 +122,7 @@ export class World {
     if (!pixel || pixel.isStatic) return false;
     const other = this.grid.get(tx, ty);
     if (!pixel.canDisplace(other, ty < y)) return false;
+    if (tx !== x && ty !== y && this.grid.get(tx, y)?.isStatic && this.grid.get(x, ty)?.isStatic) return false;
     if (other && other.lastUpdatedTick !== this.tick) this.displacedPending = true;
     this.grid.swap(x, y, tx, ty);
     this.heat.swap(x, y, tx, ty); // a pixel carries its temperature with it

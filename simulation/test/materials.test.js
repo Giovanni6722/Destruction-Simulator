@@ -1136,3 +1136,16 @@ test('lava heats the air around it', () => {
   stepN(world, 5);
   assert.ok(world.heat.get(0, 0) > 0);
 });
+
+for (const [name, rows] of [
+  ['water', ['w#', '#.']],
+  ['oil', ['o#', '#.']],
+  ['sand', ['s#', '#.']],
+  ['steam', ['#.', 'v#']],
+]) {
+  test(`${name} can't squeeze diagonally between two solid cells that only touch at the corners`, () => {
+    const world = worldFromRows(rows);
+    stepN(world, 20);
+    assert.deepEqual(rowsFromWorld(world), rows);
+  });
+}
