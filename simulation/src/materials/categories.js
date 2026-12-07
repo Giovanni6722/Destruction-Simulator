@@ -54,6 +54,7 @@ export class Liquid extends Pixel {
     if (blown) [x, y] = blown; // then falls (or rises) on from where the wind left it
     const gravity = this.constructor.gravityDirection ?? 1;
     if (gravity !== 0 && world.tryMove(x, y, x, y + gravity)) return;
+    if (!blown && (gravity === 0 || isResting(this, x, y + gravity, gravity < 0, world)) && isResting(this, x, y, false, world)) return;
     const dir = world.random() < 0.5 ? -1 : 1;
     if (gravity !== 0 && world.tryMove(x, y, x + dir, y + gravity)) return;
     if (gravity !== 0 && world.tryMove(x, y, x - dir, y + gravity)) return;
