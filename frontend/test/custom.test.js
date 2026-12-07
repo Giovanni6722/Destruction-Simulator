@@ -49,6 +49,38 @@ test('weight decides what a custom liquid sinks through; solids and gases ignore
   assert.equal(MATERIALS.custom.density, 100);
 });
 
+test('custom acid resistance can be disabled or adjusted', () => {
+  custom('solid', 2, '#b84dff', { acidDissolvable: false, acidResistance: 2 });
+  assert.equal(createPixel('custom').acidResistance, Number.POSITIVE_INFINITY);
+
+  custom('solid', 2, '#b84dff', { acidDissolvable: true, acidResistance: 3 });
+  const world = new World(2, 1, { seed: 1 });
+  const target = createPixel('custom');
+  world.set(0, 0, createPixel('acid'));
+  world.set(1, 0, target);
+  for (let tick = 0; tick < 2; tick++) world.step();
+  assert.equal(world.grid.cells.includes(target), true);
+  world.step();
+  assert.equal(world.grid.cells.includes(target), false);
+});
+
+test('custom corrosive material dissolves adjacent cells without rusting metal', () => {
+  const world = new World(3, 1, { seed: 1 });
+  custom('solid', 2, '#b84dff', { acidCorrosive: true });
+  const corrosive = createPixel('custom');
+  custom('solid', 2, '#b84dff', { acidResistance: 3 });
+  const target = createPixel('custom');
+  const metal = createPixel('metal');
+  world.set(0, 0, metal);
+  world.set(1, 0, corrosive);
+  world.set(2, 0, target);
+
+  for (let tick = 0; tick < 3; tick++) world.step();
+  assert.equal(world.grid.cells.includes(target), false);
+  for (let tick = 0; tick < 5; tick++) world.step();
+  assert.equal(metal.rustTicks, 0);
+});
+
 test('custom gravity can be disabled or reversed for falling and rising behaviors', () => {
   const at = (behavior, gravity, y) => {
     custom(behavior, 2, '#b84dff', { gravity });

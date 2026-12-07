@@ -901,12 +901,12 @@ export class Fire extends FireCategory {
   }
 }
 
-function updateAcidContact(x, y, world) {
+export function updateAcidContact(x, y, world) {
   for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
     const targetX = x + dx;
     const targetY = y + dy;
     const target = world.get(targetX, targetY);
-    if (!target || target.type === 'acid' || !Number.isFinite(target.acidResistance)) continue;
+    if (!target || !Number.isFinite(target.acidResistance)) continue;
     if (target.lastAcidTick === world.tick) continue;
 
     target.lastAcidTick = world.tick;
