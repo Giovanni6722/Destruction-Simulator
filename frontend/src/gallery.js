@@ -54,6 +54,20 @@ async function copyLink(button, id) {
   }
 }
 
+/**
+ * Why the server would refuse to save this canvas, or null if it can be posted. The backend
+ * (creations/mongo.py) only takes one canvas size (postSize, from main.js) and the built-in elements.
+ */
+export function postProblem(world, postSize) {
+  if (postSize && (world.width !== postSize.width || world.height !== postSize.height)) {
+    return `Only ${postSize.name} (${postSize.width}×${postSize.height}) builds can be posted so far, and this one is `
+      + `${world.width}×${world.height}. Build it on ${postSize.name} under Canvas size to post it.`;
+  }
+  const custom = world.grid.cells.filter((pixel) => pixel?.type === 'custom').length;
+  if (custom) return `Custom elements can't be posted yet. Erase the ${custom} Custom cell${custom === 1 ? '' : 's'} to post this build.`;
+  return null;
+}
+
 /** A small canvas of a saved scene, drawn by the same renderer as the main screen. */
 export function preview({ width, height, cells }, createPixel) {
   const canvas = document.createElement('canvas');
@@ -67,9 +81,9 @@ export function preview({ width, height, cells }, createPixel) {
 /**
  * current() returns the world on screen (it is replaced when the canvas size changes).
  * beforeLoad(width, height) runs before a build replaces the canvas: main.js saves an undo step
- * there and switches to the build's canvas size.
+ * there and switches to the build's canvas size. postSize is the one canvas size the server accepts.
  */
-export function setupGallery(current, createPixel, beforeLoad = () => {}) {
+export function setupGallery(current, createPixel, beforeLoad = () => {}, postSize = null) {
   const postDialog = $('post-dialog');
   const galleryDialog = $('gallery-dialog');
   for (const button of document.querySelectorAll('dialog [data-close]')) button.onclick = () => button.closest('dialog').close();
@@ -80,11 +94,13 @@ export function setupGallery(current, createPixel, beforeLoad = () => {}) {
   };
 
   $('post-build').onclick = async () => {
-    message('');
+    // A build the server would refuse says why up front, with Post off, instead of failing after the form is filled in.
+    const problem = postProblem(current(), postSize);
+    message(problem ?? '', problem ? 'bad' : '');
     $('post-form').reset();
-    $('post-submit').disabled = false;
+    $('post-submit').disabled = Boolean(problem);
     $('post-share').hidden = true;
-    showLogin(!(await loggedIn()));
+    showLogin(!problem && !(await loggedIn()));
     postDialog.showModal();
   };
 

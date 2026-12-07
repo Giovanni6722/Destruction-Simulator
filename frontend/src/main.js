@@ -5,7 +5,8 @@ import { defineCustom } from './custom.js';
 import { createRenderer } from './renderer.js';
 import { setupGallery } from './gallery.js';
 import { addHoverEffect } from './hover.js';
-import { materialHotkeys, shortcutFor } from './shortcuts.js';
+import { shortcutFor } from './shortcuts.js';
+import { setupTutorial } from './tutorial.js';
 
 const WIDTH = 120; // default (Medium) canvas size; the backend's creations/materials.py mirrors these two numbers
 const HEIGHT = 90;
@@ -72,7 +73,6 @@ function selectMaterial(type) {
 // One button per material in the engine's registry, so new materials appear automatically.
 // The custom element is registered first so it gets its button too (last in the list).
 defineCustom(state.custom);
-const materialHotkeyMap = materialHotkeys(Object.keys(MATERIALS));
 for (const [type, { color }] of Object.entries(MATERIALS)) {
   const button = document.createElement('button');
   const label = document.createElement('span'); // the name, so hover effects can play over it
@@ -81,9 +81,6 @@ for (const [type, { color }] of Object.entries(MATERIALS)) {
   button.append(label);
   button.style.setProperty('--c', color);
   button.dataset.material = type;
-  const hotkey = materialHotkeyMap.get(type);
-  if (hotkey) button.dataset.hotkey = hotkey;
-  button.title = hotkey ? `${label.textContent} (${hotkey})` : label.textContent;
   button.setAttribute('aria-pressed', type === state.material);
   button.onclick = () => selectMaterial(type);
   addHoverEffect(button, type);
@@ -170,7 +167,7 @@ setupGallery(() => world, createPixel, (width, height) => {
   pushUndo();
   const fit = SIZES.find((next) => next.width === width && next.height === height);
   if (fit && fit !== size) applySize(fit);
-});
+}, SIZES[1]); // the server only saves Medium builds so far (creations/materials.py)
 
 // Undo: a snapshot is the canvas size plus a plain array with one material type (or null) per cell.
 function pushUndo() {
@@ -206,21 +203,27 @@ $('pause').onclick = (e) => {
 
 // Keyboard shortcuts (src/shortcuts.js), except while typing in a form or a dialog is open.
 document.onkeydown = (e) => {
-  const action = e.target.closest?.('input:not([type=range]), textarea, select, dialog') ? null : shortcutFor(e);
+  const typing = e.target.closest?.('input:not([type=range]), textarea, select, dialog');
+  const sliding = e.target.type === 'range' && e.key.startsWith('Arrow'); // the brush slider keeps its arrows
+  const action = typing || sliding ? null : shortcutFor(e);
   if (!action) return;
   e.preventDefault();
   if (e.target instanceof HTMLButtonElement) e.target.blur(); // so Space doesn't also press the focused button
   const brush = $('brush');
-  if (action.startsWith('material-')) {
-    $('materials').querySelector(`[data-hotkey="${action.slice(9)}"]`)?.click();
-  }
-  else if (action === 'smaller' || action === 'bigger') {
+  if (action.endsWith('-material')) { // up and down move through the whole list, wrapping at the ends
+    const types = [...$('materials').children].map((button) => button.dataset.material);
+    const at = types.indexOf(state.material); // -1 while erasing or blowing: start from the top or bottom
+    const step = action === 'next-material' ? 1 : -1;
+    // selectMaterial, not a click, so passing over Custom doesn't pop its editor open
+    selectMaterial(types[at < 0 ? (step > 0 ? 0 : types.length - 1) : (at + step + types.length) % types.length]);
+  } else if (action === 'smaller' || action === 'bigger') {
     brush.value = Number(brush.value) + (action === 'bigger' ? 1 : -1);
     brush.dispatchEvent(new Event('input'));
   } else $(action).click(); // 'pause', 'undo', 'erase' and 'blow' are their buttons' ids
 };
 
 $('show-shortcuts').onclick = () => $('shortcuts-dialog').showModal();
+$('show-tutorial').onclick = setupTutorial(() => ({ world, state })).start; // opens by itself on a first visit
 
 // Save Picture: downloads the canvas at 4x size, with sharp pixels and no brush outline.
 $('save-picture').onclick = () => {
