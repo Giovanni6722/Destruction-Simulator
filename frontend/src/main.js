@@ -128,11 +128,17 @@ setupGallery(() => world, createPixel, (width, height) => {
   if (fit && fit !== size) applySize(fit);
 });
 // The local creations feature saves and loads builds in the browser's localStorage. It also opens on a canvas of the build's own size.
-setupLocalCreations(() => world, createPixel, (width, height) => {
-  pushUndo();
-  const fit = SIZES.find((next) => next.width === width && next.height === height);
-  if (fit && fit !== size) applySize(fit);
-});
+setupLocalCreations(
+  () => world,
+  createPixel,
+  (width, height) => {
+    pushUndo();
+    const fit = SIZES.find((next) => next.width === width && next.height === height);
+    if (fit && fit !== size) applySize(fit);
+  },
+  () => ({ ...state.custom }),
+  (custom) => editCustom(custom)
+);
 
 // Undo: a snapshot is the canvas size plus a plain array with one material type (or null) per cell.
 function pushUndo() {
