@@ -40,6 +40,9 @@ const state = {
     extinguish: false,
     rustMetal: false,
     rustable: false,
+    acidDissolvable: true,
+    acidCorrosive: false,
+    acidResistance: 120,
     dissipate: true,
     heatable: false,
   },
@@ -113,12 +116,16 @@ function editCustom(changes) {
   $('flame-lifetime').value = custom.flameLifetime;
   $('flame-lifetime-value').textContent = custom.flameLifetime;
   $('flame-lifetime').disabled = !custom.flammable || custom.explosive;
+  $('acid-resistance').value = custom.acidResistance;
+  $('acid-resistance-value').textContent = custom.acidResistance;
+  $('acid-resistance').disabled = !custom.acidDissolvable;
   selectMaterial('custom');
 }
 $('custom-color').oninput = (e) => editCustom({ color: e.target.value });
 $('weight').oninput = (e) => editCustom({ weight: Number(e.target.value) });
 $('ignition-delay').oninput = (e) => editCustom({ ignitionDelay: Number(e.target.value) });
 $('flame-lifetime').oninput = (e) => editCustom({ flameLifetime: Number(e.target.value) });
+$('acid-resistance').oninput = (e) => editCustom({ acidResistance: Number(e.target.value) });
 for (const button of $('behaviors').children) button.onclick = () => editCustom({ behavior: button.dataset.behavior });
 for (const input of $('gravity-options').querySelectorAll('input')) {
   input.onchange = () => {
@@ -130,7 +137,7 @@ for (const input of $('custom-options').querySelectorAll('input')) {
 }
 
 // The editor pops up beside the sidebar, or under the Custom button when there is no room beside it (a phone).
-const EDITOR_WIDTH = 220;
+const EDITOR_WIDTH = 280;
 $('custom-editor').addEventListener('beforetoggle', (e) => {
   if (e.newState !== 'open') return;
   const button = $('materials').querySelector('[data-material="custom"]').getBoundingClientRect();

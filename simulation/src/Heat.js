@@ -15,7 +15,7 @@
 
 /** Empty air: spreads heat fast and holds very little of it. */
 export const AIR = { conductivity: 0.2, heatCapacity: 1 };
-/** Temperature a fire cell is held at. */
+/** Temperature fire and lava cells are held at. */
 export const FIRE_TEMPERATURE = 400;
 /** Temperature a metal cell is held at, by heat level (0 = cold, so it isn't held at all). */
 export const METAL_TEMPERATURES = [0, 110, 220, 350];

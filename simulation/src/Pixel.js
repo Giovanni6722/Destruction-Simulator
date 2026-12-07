@@ -32,6 +32,8 @@ export class Pixel {
   static rusting = false;
   /** Whether contact with a rusting material makes this material rust. */
   static rustable = false;
+  /** Ticks of acid contact needed to dissolve this material. */
+  static acidResistance = 120;
   /** Whether this material uses the metal heating and cooling behavior. */
   static heatable = false;
   /** Number of ticks of fire contact needed for ignition. */
@@ -62,6 +64,8 @@ export class Pixel {
     this.lastUpdatedTick = -1;
     this.ignitionTicks = 0;
     this.lastIgnitionTick = -1;
+    this.acidProgress = 0;
+    this.lastAcidTick = -1;
   }
 
   get type() { return this.constructor.type; }
@@ -74,6 +78,7 @@ export class Pixel {
   get extinguishing() { return this.constructor.extinguishing; }
   get rusting() { return this.constructor.rusting; }
   get rustable() { return this.constructor.rustable; }
+  get acidResistance() { return this.constructor.acidResistance; }
   get heatable() { return this.constructor.heatable; }
   get ignitionDelay() { return this.constructor.ignitionDelay; }
   get burnRate() { return this.constructor.burnRate; }

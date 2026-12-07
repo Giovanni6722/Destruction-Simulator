@@ -238,7 +238,7 @@ class CreationDatabaseTests(unittest.TestCase):
 
     def test_unknown_material_rejected(self):
         data = scene("sand")
-        data["cells"][0] = "lava"
+        data["cells"][0] = "unobtainium"
 
         with self.assertRaises(ValueError):
             create_creation(self.user_id, "Unknown Material", data)
@@ -254,7 +254,9 @@ class CreationDatabaseTests(unittest.TestCase):
         data = scene()
         data["cells"][0] = "sand"
         data["cells"][1] = "water"
+        data["cells"][2] = "acid"
 
         creation = create_creation(self.user_id, "Mixed", data)
 
         self.assertEqual(creation["simulation_data"]["cells"][1], "water")
+        self.assertEqual(creation["simulation_data"]["cells"][2], "acid")

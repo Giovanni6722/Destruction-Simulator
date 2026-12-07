@@ -19,7 +19,9 @@ COLORS = {
     "glass": "#cfeaf2",
     "water": "#3b82f6",
     "oil": "#a16207",
+    "lava": "#f97316",
     "steam": "#cbd5e1",
     "fire": "#f97316",
     "plant": "#22c55e",
+    "acid": "#84cc16",
 }
