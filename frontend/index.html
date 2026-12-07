@@ -83,12 +83,16 @@
           <button type="button" data-behavior="liquid" aria-pressed="false">Liquid</button>
           <button type="button" data-behavior="gas" aria-pressed="false">Gas</button>
         </div>
-        <label>Weight <b id="weight-value">2</b> <input id="weight" type="range" min="0.5" max="10" step="0.5" value="2" /></label>
-        <label>Ignition delay <b id="ignition-delay-value">1</b> ticks
+        <label class="range-control"><span>Weight <b id="weight-value">2</b></span><input id="weight" type="range" min="0.5" max="10" step="0.5" value="2" /></label>
+        <label class="range-control"><span>Ignition delay <b id="ignition-delay-value">1</b> ticks</span>
           <input id="ignition-delay" type="range" min="1" max="200" step="1" value="1" />
         </label>
-        <label>Flame lifetime <b id="flame-lifetime-value">50</b> ticks
+        <label class="range-control"><span>Flame lifetime <b id="flame-lifetime-value">50</b> ticks</span>
           <input id="flame-lifetime" type="range" min="1" max="200" step="1" value="50" />
+        </label>
+        <label class="range-control" title="Ticks of acid contact needed to dissolve this material; higher values mean slower dissolution.">
+          <span>Acid resistance <b id="acid-resistance-value">120</b> ticks</span>
+          <input id="acid-resistance" type="range" min="1" max="600" step="1" value="120" />
         </label>
         <fieldset id="gravity-options">
           <legend>Gravity</legend>
@@ -105,6 +109,8 @@
           <label><input type="checkbox" data-option="extinguish" /> Extinguishes and cools</label>
           <label><input type="checkbox" data-option="rustMetal" /> Rusts metal</label>
           <label><input type="checkbox" data-option="rustable" /> Can rust</label>
+          <label><input type="checkbox" data-option="acidDissolvable" checked /> Can be dissolved by acid</label>
+          <label><input type="checkbox" data-option="acidCorrosive" /> Dissolves adjacent materials</label>
           <label title="When enabled, gas-like Custom cells dissipate after the default gas lifetime.">
             <input type="checkbox" data-option="dissipate" checked /> Dissipate as gas
           </label>

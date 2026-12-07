@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MATERIALS, createPixel, C4, Fire, Glass, Metal, Oil, Plant, Sand, Snow, Stone, Steam, Water, Wood } from '../src/materials/index.js';
+import { MATERIALS, createPixel, Acid, C4, Fire, Glass, Lava, Metal, Oil, Plant, Sand, Snow, Stone, Steam, Water, Wood } from '../src/materials/index.js';
 import { createRandom } from '../src/random.js';
 import { worldFromRows, rowsFromWorld, stepN } from './helpers.js';
 
@@ -19,8 +19,10 @@ test('createPixel builds materials by type and rejects unknown ones', () => {
   assert.ok(createPixel('c4') instanceof C4);
   assert.ok(createPixel('wood') instanceof Wood);
   assert.ok(createPixel('metal') instanceof Metal);
+  assert.ok(createPixel('acid') instanceof Acid);
   assert.ok(createPixel('water') instanceof Water);
   assert.ok(createPixel('oil') instanceof Oil);
+  assert.ok(createPixel('lava') instanceof Lava);
   assert.ok(createPixel('steam') instanceof Steam);
   assert.ok(createPixel('fire') instanceof Fire);
   assert.throws(() => createPixel('unobtainium'));
@@ -71,6 +73,67 @@ test('water falls and spreads across a floor', () => {
   const world = worldFromRows(['..w..', '..w..', '..w..', '.....', '#####']);
   stepN(world, 30);
   assert.deepEqual(rowsFromWorld(world), ['.....', '.....', '.....', '.www.', '#####']);
+});
+
+test('acid dissolves wood faster than stone', () => {
+  const woodWorld = worldFromRows(['ad']);
+  const wood = woodWorld.get(1, 0);
+  stepN(woodWorld, Wood.acidResistance - 1);
+  assert.equal(woodWorld.grid.cells.includes(wood), true);
+  woodWorld.step();
+  assert.equal(woodWorld.grid.cells.includes(wood), false);
+
+  const stoneWorld = worldFromRows(['a#']);
+  const stone = stoneWorld.get(1, 0);
+  stepN(stoneWorld, Wood.acidResistance);
+  assert.equal(stoneWorld.grid.cells.includes(stone), true);
+  stepN(stoneWorld, Stone.acidResistance - Wood.acidResistance);
+  assert.equal(stoneWorld.grid.cells.includes(stone), false);
+});
+
+test('acid cannot dissolve glass', () => {
+  const world = worldFromRows(['ag']);
+  const glass = world.get(1, 0);
+  assert.equal(glass.acidResistance, Number.POSITIVE_INFINITY);
+  stepN(world, 400);
+  assert.equal(world.get(1, 0), glass);
+});
+
+test('acid does not rust metal, and rusty metal has lower acid resistance', () => {
+  const world = worldFromRows(['am']);
+  const metal = world.get(1, 0);
+  stepN(world, Metal.rustThreshold * 3);
+  assert.equal(metal.rustTicks, 0);
+  assert.equal(metal.acidProgress, 0);
+  assert.equal(world.grid.cells.includes(metal), true);
+
+  metal.rustTicks = Metal.rustThreshold;
+  const firstRustStageResistance = metal.acidResistance;
+  metal.rustTicks = Metal.rustThreshold * 2;
+  const secondRustStageResistance = metal.acidResistance;
+  metal.rustTicks = Metal.rustThreshold * 3;
+  metal.acidProgress = 0;
+  const fullyRustyResistance = metal.acidResistance;
+  assert.ok(firstRustStageResistance > secondRustStageResistance);
+  assert.ok(secondRustStageResistance > fullyRustyResistance);
+  stepN(world, fullyRustyResistance - 1);
+  assert.equal(world.grid.cells.includes(metal), true);
+  world.step();
+  assert.equal(world.grid.cells.includes(metal), false);
+});
+
+test('lava flows like a liquid', () => {
+  const world = worldFromRows(['l', '.', '#']);
+  world.step();
+  assert.equal(world.get(0, 0), null);
+  assert.ok(world.get(0, 1) instanceof Lava);
+});
+
+test('water turns touching lava into stone', () => {
+  const world = worldFromRows(['l', 'w', '#']);
+  world.step();
+  assert.ok(world.get(0, 0) instanceof Stone);
+  assert.equal(world.get(0, 1)?.type, 'water');
 });
 
 test('oil floats on water', () => {
@@ -152,6 +215,12 @@ test('fire turns water into steam and is extinguished', () => {
 
 test('fire stays beside a plant until it ignites it downward', () => {
   const world = worldFromRows(['###', '#f#', '#p#', '###']);
+  stepN(world, Plant.ignitionDelay);
+  assert.ok(world.get(1, 2) instanceof Fire);
+});
+
+test('lava ignites adjacent flammable materials', () => {
+  const world = worldFromRows(['###', '#l#', '#p#', '###']);
   stepN(world, Plant.ignitionDelay);
   assert.ok(world.get(1, 2) instanceof Fire);
 });
@@ -356,6 +425,18 @@ test('larger connected C4 charges extend the blast and throw edge liquids and po
   assert.ok(positionOf(oil).x < 5);
 });
 
+test('C4 throws powder from deeper inside the blast', () => {
+  const world = worldFromRows(Array(31).fill('.'.repeat(31)));
+  const charge = new C4();
+  const sand = new Sand();
+  world.set(15, 15, charge);
+  world.set(16, 15, sand);
+  charge.detonate(world, 15, 15);
+
+  assert.equal(world.get(16, 15), sand);
+  assert.equal(sand.blastMotion.steps, C4.throwDistance);
+});
+
 test('long strip C4 blasts follow the strip without filling the whole screen', () => {
   const world = worldFromRows(Array(100).fill('.'.repeat(130)));
   for (let x = 15; x < 115; x++) {
@@ -485,6 +566,15 @@ test('metal is solid and progresses through heat stages near fire', () => {
 
 test('fire heats metal and heat spreads to adjacent metal', () => {
   const world = worldFromRows(['f', 'm', 'm']);
+  stepN(world, Metal.directHeatTicks);
+  assert.equal(world.get(0, 1).heatLevel, 1);
+
+  stepN(world, Metal.spreadHeatTicks);
+  assert.equal(world.get(0, 2).heatLevel, 1);
+});
+
+test('lava heats metal and heat spreads to adjacent metal', () => {
+  const world = worldFromRows(['l', 'm', 'm']);
   stepN(world, Metal.directHeatTicks);
   assert.equal(world.get(0, 1).heatLevel, 1);
 
