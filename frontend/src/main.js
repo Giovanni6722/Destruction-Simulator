@@ -4,6 +4,7 @@ import { BLOW, ERASE, blowDrag, blowHold, brushOffsets, brushOutline, paintAt, p
 import { defineCustom } from './custom.js';
 import { createRenderer } from './renderer.js';
 import { setupGallery } from './gallery.js';
+import { setupLocalCreations } from './localCreations.js';
 import { addHoverEffect } from './hover.js';
 import { shortcutFor } from './shortcuts.js';
 import { setupTutorial } from './tutorial.js';
@@ -175,7 +176,20 @@ setupGallery(() => world, createPixel, (width, height) => {
   pushUndo();
   const fit = SIZES.find((next) => next.width === width && next.height === height);
   if (fit && fit !== size) applySize(fit);
-}, SIZES[1]); // the server only saves Medium builds so far (creations/materials.py)
+}, SIZES[1]); // The server only saves Medium builds so far.
+
+// The local creations feature saves and loads builds in the browser's localStorage.
+setupLocalCreations(
+  () => world,
+  createPixel,
+  (width, height) => {
+    pushUndo();
+    const fit = SIZES.find((next) => next.width === width && next.height === height);
+    if (fit && fit !== size) applySize(fit);
+  },
+  () => ({ ...state.custom }),
+  (custom) => editCustom(custom)
+);
 
 // Undo: a snapshot is the canvas size plus a plain array with one material type (or null) per cell.
 function pushUndo() {
