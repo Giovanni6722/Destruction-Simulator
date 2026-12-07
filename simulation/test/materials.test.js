@@ -1149,3 +1149,19 @@ for (const [name, rows] of [
     assert.deepEqual(rowsFromWorld(world), rows);
   });
 }
+
+test('a canvas full of C4 burns completely, deep cells included', () => {
+  const world = worldFromRows(Array(40).fill('C'.repeat(60)));
+  world.get(30, 20).detonate(world, 30, 20);
+  assert.ok(world.grid.cells.every((pixel) => pixel?.type === 'fire'));
+});
+
+test('sand around a thick C4 block is thrown at the edge and burned deep inside the blast', () => {
+  const rows = Array(60).fill('s'.repeat(80));
+  for (let y = 20; y < 40; y++) rows[y] = 's'.repeat(20) + 'C'.repeat(40) + 's'.repeat(20);
+  const world = worldFromRows(rows);
+  world.get(40, 30).detonate(world, 40, 30);
+  assert.equal(world.get(40, 30).type, 'fire');
+  assert.equal(world.get(16, 30).type, 'fire');
+  assert.ok(world.grid.cells.some((pixel) => pixel?.type === 'sand' && pixel.blastMotion));
+});

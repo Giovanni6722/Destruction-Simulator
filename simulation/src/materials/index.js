@@ -1,17 +1,41 @@
 import { Solid, Powder, Liquid, Gas, Fire as FireCategory } from './categories.js';
 
-function blastBoundaryAt(dx, dy, centerX, centerY, radius) {
-  const angle = Math.atan2(dy, dx);
-  const variation = (
-    Math.sin(angle * 3 + centerX * 0.71 + centerY * 0.37)
-    + 0.5 * Math.sin(angle * 5 + centerX * 0.23 - centerY * 0.89)
-  ) / 1.5;
-  return radius + variation * C4.edgeRoughness;
+const blastOffsetsByRadius = new Map();
+function blastOffsets(radius) {
+  let offsets = blastOffsetsByRadius.get(radius);
+  if (offsets) return offsets;
+  const reach = radius + C4.edgeRoughness;
+  const span = Math.ceil(reach);
+  const list = [];
+  for (let dy = -span; dy <= span; dy++) {
+    for (let dx = -span; dx <= span; dx++) {
+      if (Math.hypot(dx, dy) <= reach) list.push([dx, dy]);
+    }
+  }
+  offsets = {
+    count: list.length,
+    dx: Int8Array.from(list, ([dx]) => dx),
+    dy: Int8Array.from(list, ([, dy]) => dy),
+    distance: Float64Array.from(list, ([dx, dy]) => Math.hypot(dx, dy)),
+    sin3: Float64Array.from(list, ([dx, dy]) => Math.sin(Math.atan2(dy, dx) * 3)),
+    cos3: Float64Array.from(list, ([dx, dy]) => Math.cos(Math.atan2(dy, dx) * 3)),
+    sin5: Float64Array.from(list, ([dx, dy]) => Math.sin(Math.atan2(dy, dx) * 5)),
+    cos5: Float64Array.from(list, ([dx, dy]) => Math.cos(Math.atan2(dy, dx) * 5)),
+  };
+  blastOffsetsByRadius.set(radius, offsets);
+  return offsets;
 }
 
+const BLAST_CENTER_DEPTH = 5;
+
 function detonateC4(world, x, y) {
+  const { width, height, cells } = world.grid;
+  const size = width * height;
+  const isCharge = (pixel) => pixel instanceof C4 || pixel?.explosive;
   const explosions = [];
-  const queuedC4 = new Set();
+  const queued = new Uint8Array(size);
+  const owner = new Int32Array(size);
+  const notCharge = new Uint8Array(size);
   const makeBlastFire = (driftDirection) => {
     const flame = new Fire(Fire.lifetime, 'c4');
     flame.lastUpdatedTick = world.tick;
@@ -20,84 +44,151 @@ function detonateC4(world, x, y) {
     return flame;
   };
   const scheduleCharge = (chargeX, chargeY) => {
-    const startKey = `${chargeX},${chargeY}`;
-    if (queuedC4.has(startKey)) return;
+    const start = chargeY * width + chargeX;
+    if (queued[start]) return;
     const charge = [];
-    const cells = [[chargeX, chargeY]];
-    const visited = new Set();
-
-    while (cells.length > 0) {
-      const [cellX, cellY] = cells.pop();
-      const key = `${cellX},${cellY}`;
-      const pixel = world.get(cellX, cellY);
-      if (visited.has(key) || (!(pixel instanceof C4) && !pixel?.explosive)) continue;
-      visited.add(key);
-      charge.push([cellX, cellY]);
+    const pending = [start];
+    while (pending.length > 0) {
+      const i = pending.pop();
+      if (queued[i] || !isCharge(cells[i])) continue;
+      queued[i] = 1;
+      owner[i] = explosions.length + 1;
+      charge.push(i);
+      const cellX = i % width;
+      const cellY = (i - cellX) / width;
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
-          if (dx !== 0 || dy !== 0) cells.push([cellX + dx, cellY + dy]);
+          const nx = cellX + dx;
+          const ny = cellY + dy;
+          if ((dx !== 0 || dy !== 0) && nx >= 0 && ny >= 0 && nx < width && ny < height) pending.push(ny * width + nx);
         }
       }
     }
-
     if (charge.length === 0) return;
-    for (const [cellX, cellY] of charge) {
-      const key = `${cellX},${cellY}`;
-      queuedC4.add(key);
-    }
     const radius = Math.min(C4.maxBlastRadius, C4.blastRadius + Math.floor(Math.log2(charge.length)));
-    const centerX = charge.reduce((sum, [cellX]) => sum + cellX, 0) / charge.length;
-    const centerY = charge.reduce((sum, [, cellY]) => sum + cellY, 0) / charge.length;
-    explosions.push({ radius, charge, centerX, centerY });
+    let sumX = 0;
+    let sumY = 0;
+    for (const i of charge) {
+      sumX += i % width;
+      sumY += Math.floor(i / width);
+    }
+    explosions.push({ radius, charge, centerX: sumX / charge.length, centerY: sumY / charge.length });
+  };
+
+  const inBlast = new Uint8Array(size);
+  const blastCells = [];
+  const depths = new Float64Array(size);
+  const signX = new Int8Array(size);
+  const signY = new Int8Array(size);
+  const drifts = new Int8Array(size);
+  const hit = (i, depth, dx, dy, chargeCenterX, chargeCenterY) => {
+    if (inBlast[i] && depth <= depths[i]) return;
+    if (!inBlast[i]) {
+      inBlast[i] = 1;
+      blastCells.push(i);
+    }
+    const blastX = i % width;
+    const blastY = (i - blastX) / width;
+    depths[i] = depth;
+    signX[i] = Math.sign(dx);
+    signY[i] = Math.sign(dy);
+    drifts[i] = Math.sign(blastX - chargeCenterX) || (blastY < chargeCenterY ? -1 : 1);
   };
 
   scheduleCharge(x, y);
-  const blastCells = new Set();
-  const blastDepths = new Map();
+  const layer = new Uint8Array(size);
   for (let nextExplosion = 0; nextExplosion < explosions.length; nextExplosion++) {
     const { radius, charge, centerX: chargeCenterX, centerY: chargeCenterY } = explosions[nextExplosion];
-    const reach = radius + C4.edgeRoughness;
-    for (const [centerX, centerY] of charge) {
-      for (let blastY = Math.floor(centerY - reach); blastY <= Math.ceil(centerY + reach); blastY++) {
-        for (let blastX = Math.floor(centerX - reach); blastX <= Math.ceil(centerX + reach); blastX++) {
-          if (!world.grid.inBounds(blastX, blastY)) continue;
-          const dx = blastX - centerX;
-          const dy = blastY - centerY;
-          const distance = Math.hypot(dx, dy);
-          const boundary = blastBoundaryAt(dx, dy, centerX, centerY, radius);
-          if (distance > boundary) continue;
-
-          const key = `${blastX},${blastY}`;
-          blastCells.add(key);
-          const depth = boundary - distance;
-          if (!blastDepths.has(key) || depth > blastDepths.get(key).depth) {
-            const driftDirection = Math.sign(blastX - chargeCenterX) || (blastY < chargeCenterY ? -1 : 1);
-            blastDepths.set(key, { depth, dx: Math.sign(dx), dy: Math.sign(dy), driftDirection });
-          }
-
-          const pixel = world.get(blastX, blastY);
-          if ((pixel instanceof C4 || pixel?.explosive) && !queuedC4.has(key)) {
-            scheduleCharge(blastX, blastY);
+    const tag = nextExplosion + 1;
+    let ring = [];
+    for (const i of charge) {
+      const cellX = i % width;
+      const cellY = (i - cellX) / width;
+      let edge = false;
+      for (let dy = -1; dy <= 1 && !edge; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = cellX + dx;
+          const ny = cellY + dy;
+          if (nx >= 0 && ny >= 0 && nx < width && ny < height && owner[ny * width + nx] !== tag) {
+            edge = true;
+            break;
           }
         }
+      }
+      if (edge) {
+        layer[i] = 1;
+        ring.push(i);
+      }
+    }
+    for (let depthStep = 2; depthStep <= BLAST_CENTER_DEPTH && ring.length > 0; depthStep++) {
+      const next = [];
+      for (const i of ring) {
+        const cellX = i % width;
+        const cellY = (i - cellX) / width;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = cellX + dx;
+            const ny = cellY + dy;
+            if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+            const j = ny * width + nx;
+            if (owner[j] === tag && layer[j] === 0) {
+              layer[j] = depthStep;
+              next.push(j);
+            }
+          }
+        }
+      }
+      ring = next;
+    }
+
+    const offsets = blastOffsets(radius);
+    for (const center of charge) {
+      const centerX = center % width;
+      const centerY = (center - centerX) / width;
+      if (layer[center] === 0) {
+        const variation = (Math.sin(centerX * 0.71 + centerY * 0.37) + 0.5 * Math.sin(centerX * 0.23 - centerY * 0.89)) / 1.5;
+        hit(center, radius + variation * C4.edgeRoughness, 0, 0, chargeCenterX, chargeCenterY);
+        continue;
+      }
+      const phase3 = centerX * 0.71 + centerY * 0.37;
+      const phase5 = centerX * 0.23 - centerY * 0.89;
+      const sinP3 = Math.sin(phase3);
+      const cosP3 = Math.cos(phase3);
+      const sinP5 = Math.sin(phase5);
+      const cosP5 = Math.cos(phase5);
+      const { count, distance, sin3, cos3, sin5, cos5 } = offsets;
+      for (let k = 0; k < count; k++) {
+        const dx = offsets.dx[k];
+        const dy = offsets.dy[k];
+        const blastX = centerX + dx;
+        const blastY = centerY + dy;
+        if (blastX < 0 || blastY < 0 || blastX >= width || blastY >= height) continue;
+        const variation = (sin3[k] * cosP3 + cos3[k] * sinP3 + 0.5 * (sin5[k] * cosP5 + cos5[k] * sinP5)) / 1.5;
+        const boundary = radius + variation * C4.edgeRoughness;
+        if (distance[k] > boundary) continue;
+        const i = blastY * width + blastX;
+        const depth = boundary - distance[k];
+        if (!inBlast[i] || depth > depths[i]) hit(i, depth, dx, dy, chargeCenterX, chargeCenterY);
+        if (queued[i] || notCharge[i]) continue;
+        if (isCharge(cells[i])) scheduleCharge(blastX, blastY);
+        else notCharge[i] = 1;
       }
     }
   }
 
-  const thrown = new Map();
-  for (const key of blastCells) {
-    const [blastX, blastY] = key.split(',').map(Number);
-    const pixel = world.get(blastX, blastY);
-    const { depth, dx, dy } = blastDepths.get(key);
-    if ((pixel instanceof Powder || pixel instanceof Liquid) && depth <= C4.throwDepth) {
-      thrown.set(key, { pixel, dx, dy });
+  const thrown = [];
+  for (const i of blastCells) {
+    const pixel = cells[i];
+    if ((pixel instanceof Powder || pixel instanceof Liquid) && depths[i] <= C4.throwDepth) {
+      thrown.push(i);
       continue;
     }
-    world.set(blastX, blastY, makeBlastFire(blastDepths.get(key).driftDirection));
+    world.set(i % width, Math.floor(i / width), makeBlastFire(drifts[i]));
   }
 
-  for (const { pixel, dx, dy } of thrown.values()) {
-    pixel.blastMotion = { dx, dy, steps: C4.throwDistance };
+  for (const i of thrown) {
+    const pixel = cells[i];
+    pixel.blastMotion = { dx: signX[i], dy: signY[i], steps: C4.throwDistance };
     pixel.lastUpdatedTick = world.tick;
   }
 }
