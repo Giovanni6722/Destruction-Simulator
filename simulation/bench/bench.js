@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { World } from '../src/World.js';
-import { createPixel } from '../src/materials/index.js';
+import { MATERIALS, createPixel } from '../src/materials/index.js';
 import { createRenderer } from '../../frontend/src/renderer.js';
 
 const WIDTH = 240; // the Huge canvas
@@ -17,6 +17,9 @@ const SCENES = {
   snow: () => 'snow',
   plant: () => 'plant',
   'plant+water': (x, y) => (y < HEIGHT / 2 || x % 3 !== 0 ? 'plant' : 'water'),
+  water: () => 'water',
+  lava: () => 'lava',
+  acid: () => 'acid',
 };
 
 // The renderer only needs these two canvas calls; nothing is drawn on screen.
@@ -34,6 +37,17 @@ function makeWorld(fill) {
     }
   }
   return world;
+}
+
+function useEveryMaterial() {
+  const types = Object.keys(MATERIALS);
+  const world = new World(40, 30, { seed: 2 });
+  for (let i = 0; i < 40 * 30; i++) world.set(i % 40, Math.floor(i / 40), createPixel(types[i % types.length]));
+  const draw = createRenderer(fakeContext, 40, 30);
+  for (let tick = 0; tick < 400; tick++) {
+    world.step();
+    draw(world);
+  }
 }
 
 function median(run) {
@@ -57,6 +71,7 @@ if (!only) {
 }
 for (const [name, fill] of Object.entries(SCENES)) {
   if (name !== only) continue;
+  useEveryMaterial();
   const draw = createRenderer(fakeContext, WIDTH, HEIGHT);
   const renderWorld = makeWorld(fill);
   const render = median(() => draw(renderWorld));

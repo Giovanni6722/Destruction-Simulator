@@ -510,10 +510,11 @@ export class Snow extends Powder {
   }
 
   update(x, y, world) {
-    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+    for (const [dx, dy] of FUEL_NEIGHBORS) {
       const neighbor = world.get(x + dx, y + dy);
-      if (neighbor?.type === 'fire' || neighbor?.type === 'lava'
-        || neighbor?.heatLevel > 0 || neighbor?.isMolten === true) this.meltProgress++;
+      if (!neighbor || neighbor.type === 'snow') continue;
+      if (neighbor.type === 'fire' || neighbor.type === 'lava'
+        || neighbor.heatLevel > 0 || neighbor.isMolten === true) this.meltProgress++;
     }
     if (world.heat.get(x, y) >= Snow.meltTemperature) this.meltProgress++;
     if (this.meltProgress >= Snow.meltTicks) {
@@ -924,11 +925,11 @@ export class Fire extends FireCategory {
 }
 
 export function updateAcidContact(x, y, world) {
-  for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+  for (const [dx, dy] of FUEL_NEIGHBORS) {
     const targetX = x + dx;
     const targetY = y + dy;
     const target = world.get(targetX, targetY);
-    if (!target || !Number.isFinite(target.acidResistance)) continue;
+    if (!target || target.type === 'acid' || !Number.isFinite(target.acidResistance)) continue;
     if (target.lastAcidTick === world.tick) continue;
 
     target.lastAcidTick = world.tick;

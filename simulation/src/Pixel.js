@@ -60,6 +60,14 @@ export class Pixel {
       this.constructor.colorVariationChance,
       this.constructor.colorVariation,
     );
+    const material = this.constructor;
+    this.type = material.type;
+    this.density = material.density;
+    this.flammable = material.flammable;
+    this.conductivity = material.conductivity;
+    this.heatCapacity = material.heatCapacity;
+    this.heatable = material.heatable;
+    this.blastMotion = null;
     // Tick on which this pixel last ran update(); guarantees one update per tick.
     this.lastUpdatedTick = -1;
     this.ignitionTicks = 0;
@@ -68,33 +76,27 @@ export class Pixel {
     this.lastAcidTick = -1;
   }
 
-  get type() { return this.constructor.type; }
   get symbol() { return this.constructor.symbol; }
   get color() { return this._color; }
-  get density() { return this.constructor.density; }
   get isStatic() { return this.constructor.isStatic; }
-  get flammable() { return this.constructor.flammable; }
   get explosive() { return this.constructor.explosive; }
   get extinguishing() { return this.constructor.extinguishing; }
   get rusting() { return this.constructor.rusting; }
   get rustable() { return this.constructor.rustable; }
   get acidResistance() { return this.constructor.acidResistance; }
-  get heatable() { return this.constructor.heatable; }
   get ignitionDelay() { return this.constructor.ignitionDelay; }
   get burnRate() { return this.constructor.burnRate; }
   get ignitionMode() { return this.constructor.ignitionMode; }
   get ignitionDirection() { return this.constructor.ignitionDirection; }
-  get conductivity() { return this.constructor.conductivity; }
-  get heatCapacity() { return this.constructor.heatCapacity; }
   get windSusceptibility() { return this.constructor.windSusceptibility; }
 
 
   canDisplace(other, rising = false) 
   {
     if (other === null) return true;
-    if (other.isStatic) return false;
-    if (this.blastMotion && other.type === 'fire') return true;
-    return rising ? other.density > this.density : other.density < this.density;
+    const lighter = rising ? other.density > this.density : other.density < this.density;
+    if (!lighter && !(this.blastMotion && other.type === 'fire')) return false;
+    return !other.isStatic;
   }
 
   /**
