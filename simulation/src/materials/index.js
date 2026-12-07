@@ -29,7 +29,8 @@ function detonateC4(world, x, y) {
     while (cells.length > 0) {
       const [cellX, cellY] = cells.pop();
       const key = `${cellX},${cellY}`;
-      if (visited.has(key) || !(world.get(cellX, cellY) instanceof C4)) continue;
+      const pixel = world.get(cellX, cellY);
+      if (visited.has(key) || (!(pixel instanceof C4) && !pixel?.explosive)) continue;
       visited.add(key);
       charge.push([cellX, cellY]);
       for (let dy = -1; dy <= 1; dy++) {
@@ -74,7 +75,8 @@ function detonateC4(world, x, y) {
             blastDepths.set(key, { depth, dx: Math.sign(dx), dy: Math.sign(dy), driftDirection });
           }
 
-          if (world.get(blastX, blastY) instanceof C4 && !queuedC4.has(key)) {
+          const pixel = world.get(blastX, blastY);
+          if ((pixel instanceof C4 || pixel?.explosive) && !queuedC4.has(key)) {
             scheduleCharge(blastX, blastY);
           }
         }
@@ -101,7 +103,7 @@ function detonateC4(world, x, y) {
 }
 
 function igniteFuel(world, x, y, fuel) {
-  if (typeof fuel.detonate === 'function') {
+  if (fuel.explosive && typeof fuel.detonate === 'function') {
     fuel.detonate(world, x, y);
     return;
   }
@@ -124,6 +126,7 @@ export class C4 extends Solid {
   static density = 100;
   static conductivity = 0.03;
   static heatCapacity = 4;
+  static explosive = true;
   static flammable = true;
   static ignitionDelay = 1;
   static blastRadius = 5;
@@ -161,11 +164,32 @@ export class Wood extends Solid {
   }
 }
 
+export function initializeMetalState(pixel) {
+  pixel.heatLevel = 0;
+  pixel.rustTicks = 0;
+  pixel.heatTicks = 0;
+  pixel.coolTicks = 0;
+  pixel.heatSourceDistance = 0;
+  pixel.heatSourceTick = -1;
+  pixel.boilTicks = 0;
+}
+
+export function updateRustProgress(pixel, x, y, world) {
+  if (!pixel.rustable) return;
+  for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+    if (!world.get(x + dx, y + dy)?.rusting) continue;
+    pixel.rustTicks++;
+    return;
+  }
+}
+
 export class Metal extends Solid {
   static type = 'metal';
   static symbol = 'm';
   static color = '#a3a3a3';
   static density = 100;
+  static heatable = true;
+  static rustable = true;
   static conductivity = 0.2;
   static heatCapacity = 2;
   static maxHeatLevel = 3;
@@ -178,13 +202,7 @@ export class Metal extends Solid {
 
   constructor() {
     super();
-    this.heatLevel = 0;
-    this.rustTicks = 0;
-    this.heatTicks = 0;
-    this.coolTicks = 0;
-    this.heatSourceDistance = 0;
-    this.heatSourceTick = -1;
-    this.boilTicks = 0;
+    initializeMetalState(this);
   }
 
   get color() {
@@ -232,7 +250,7 @@ export class Metal extends Solid {
     let hasHeatSource = false;
 
     for (const [dx, dy] of neighbors) {
-      if (world.get(x + dx, y + dy)?.type === 'water') {
+      if (world.get(x + dx, y + dy)?.extinguishing) {
         inWater = true;
         break;
       }
@@ -258,8 +276,6 @@ export class Metal extends Solid {
       } else {
         this.coolTicks = 0;
       }
-      this.rustTicks++;
-
       if (this.heatLevel >= 2) {
         this.boilTicks++;
         if (this.boilTicks >= Metal.boilTicks) {
@@ -286,17 +302,21 @@ export class Metal extends Solid {
       }
     }
 
+    updateRustProgress(this, x, y, world);
+
     const activeDistance = world.metalHeatSnapshot?.get(`${x},${y}`)?.activeHeatDistance ?? 0;
     if (!inWater && activeDistance > 0) hasHeatSource = true;
 
     if (this.heatLevel < Metal.maxHeatLevel) {
       for (const [dx, dy] of neighbors) {
         const neighbor = world.get(x + dx, y + dy);
-        if (neighbor?.type !== 'metal') continue;
+        if (neighbor?.type !== 'metal' && !neighbor?.heatable) continue;
         const neighborSnapshot = world.metalHeatSnapshot?.get(`${x + dx},${y + dy}`);
         const snapshotLevel = neighborSnapshot?.heatLevel ?? neighbor.heatLevel;
-        const neighborDistance = neighborSnapshot?.activeHeatDistance ?? 0;
-        const selfDistance = activeDistance;
+        const neighborDistance = neighborSnapshot?.activeHeatDistance
+          ?? (neighbor.heatable ? neighbor.heatSourceDistance : 0);
+        const selfDistance = activeDistance
+          || (this.heatable ? this.heatSourceDistance || Number.POSITIVE_INFINITY : activeDistance);
         if (snapshotLevel <= this.heatLevel) continue;
         if (neighborDistance === 0) continue;
         if (neighborDistance >= selfDistance) continue;
@@ -485,8 +505,10 @@ export class Water extends Liquid {
   static symbol = 'w';
   static color = '#3b82f6';
   static density = 1;
+  static extinguishing = true;
   static conductivity = 0.12;
   static heatCapacity = 2;
+  static rusting = true;
   /** Water this hot can boil into steam (in an oven, or against molten glass). */
   static boilTemperature = 100;
   static boilChance = 0.05;
@@ -593,7 +615,7 @@ export class Plant extends Solid {
     if (targets.length === 0) return;
 
     const [targetX, targetY] = targets[Math.floor(world.random() * targets.length)];
-    const newPlant = new Plant({
+    const newPlant = new this.constructor({
       burnRate: this.burnRate,
       growthDirection: this.growthDirection,
       waterRequired: this.waterRequired,
@@ -750,7 +772,7 @@ export class Fire extends FireCategory {
       const waterX = x + dx;
       const waterY = y + dy;
       const water = world.get(waterX, waterY);
-      if (water?.type !== 'water' || this.source === 'c4') continue;
+      if (!water?.extinguishing || this.source === 'c4') continue;
 
       if (water.chill === 0) world.set(waterX, waterY, new Steam());
       world.set(x, y, null);

@@ -25,11 +25,13 @@ export class Powder extends Pixel {
     if (updateBlastMotion(this, x, y, world)) return; // a blast's launch outranks the wind
     const blown = world.blow(x, y); // null almost always, so no array is built for unblown pixels
     if (blown) [x, y] = blown; // then falls (or rises) on from where the wind left it
-    if (world.tryMove(x, y, x, y + 1)) return;
+    const gravity = this.constructor.gravityDirection ?? 1;
+    if (gravity === 0) return;
+    if (world.tryMove(x, y, x, y + gravity)) return;
     // Pick a random diagonal first so piles grow symmetrically.
     const dir = world.random() < 0.5 ? -1 : 1;
-    if (world.tryMove(x, y, x + dir, y + 1)) return;
-    world.tryMove(x, y, x - dir, y + 1);
+    if (world.tryMove(x, y, x + dir, y + gravity)) return;
+    world.tryMove(x, y, x - dir, y + gravity);
   }
 }
 
@@ -41,10 +43,11 @@ export class Liquid extends Pixel {
     if (updateBlastMotion(this, x, y, world)) return; // a blast's launch outranks the wind
     const blown = world.blow(x, y); // null almost always, so no array is built for unblown pixels
     if (blown) [x, y] = blown; // then falls (or rises) on from where the wind left it
-    if (world.tryMove(x, y, x, y + 1)) return;
+    const gravity = this.constructor.gravityDirection ?? 1;
+    if (gravity !== 0 && world.tryMove(x, y, x, y + gravity)) return;
     const dir = world.random() < 0.5 ? -1 : 1;
-    if (world.tryMove(x, y, x + dir, y + 1)) return;
-    if (world.tryMove(x, y, x - dir, y + 1)) return;
+    if (gravity !== 0 && world.tryMove(x, y, x + dir, y + gravity)) return;
+    if (gravity !== 0 && world.tryMove(x, y, x - dir, y + gravity)) return;
     if (world.tryMove(x, y, x + dir, y)) return;
     world.tryMove(x, y, x - dir, y);
   }
@@ -53,6 +56,7 @@ export class Liquid extends Pixel {
 /** Rises, spreads sideways when blocked, and dissipates after a finite lifetime. */
 export class Gas extends Pixel {
   static lifetime = 100;
+  static dissipates = true;
   static windSusceptibility = 1;
 
   constructor(lifetime) {
@@ -66,17 +70,18 @@ export class Gas extends Pixel {
 
   update(x, y, world) {
     this.age++;
-    if (this.age >= this.lifetime) {
+    if (this.constructor.dissipates !== false && this.age >= this.lifetime) {
       world.set(x, y, null);
       return;
     }
 
+    const gravity = this.constructor.gravityDirection ?? -1;
     const blown = world.blow(x, y); // null almost always, so no array is built for unblown pixels
     if (blown) [x, y] = blown; // then falls (or rises) on from where the wind left it
-    if (world.tryMove(x, y, x, y - 1)) return;
+    if (gravity !== 0 && world.tryMove(x, y, x, y + gravity)) return;
     const dir = world.random() < 0.5 ? -1 : 1;
-    if (world.tryMove(x, y, x + dir, y - 1)) return;
-    if (world.tryMove(x, y, x - dir, y - 1)) return;
+    if (gravity !== 0 && world.tryMove(x, y, x + dir, y + gravity)) return;
+    if (gravity !== 0 && world.tryMove(x, y, x - dir, y + gravity)) return;
     if (world.tryMove(x, y, x + dir, y)) return;
     world.tryMove(x, y, x - dir, y);
   }
