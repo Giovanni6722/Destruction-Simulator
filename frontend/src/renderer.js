@@ -231,20 +231,21 @@ export function createRenderer(ctx, width, height, random = Math.random) {
       const x = i % width;
       const y = (i - x) / width;
       let color = background;
-      if (pixel?.type === 'fire') {
+      const type = pixel?.type;
+      if (type === 'fire') {
         const flicker = 0.5 + 0.5 * Math.sin(frame * 0.35 + seedOf(pixel) * Math.PI * 2);
         color = fireColor(world, x, y, pixel, flicker);
-      } else if (pixel?.type === 'sand') {
+      } else if (type === 'sand') {
         // A grain keeps the ripple color of where it was first drawn, so the texture doesn't shift as it falls.
         pixel.sandLook ??= sandRipple(x, y, seedOf(pixel));
         color = sandColor(world, x, y, pixel.renderSeed, pixel.sandLook);
-      } else if (pixel?.type === 'stone') {
+      } else if (type === 'stone') {
         color = stoneColor(x, y);
-      } else if (pixel?.type === 'water') {
+      } else if (type === 'water') {
         color = waterColor(world, x, y, frame, waterDepths);
-      } else if (pixel?.type === 'plant') {
+      } else if (type === 'plant') {
         color = vineColor(world, x, y, seedOf(pixel));
-      } else if (pixel?.type === 'glass' && !pixel.isMolten) {
+      } else if (type === 'glass' && !pixel.isMolten) {
         color = glassColor(world, x, y);
       } else if (pixel) {
         color = colorOf(pixel);
