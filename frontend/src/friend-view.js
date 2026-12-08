@@ -22,6 +22,8 @@ export function setupFriendView(load, createPixel) {
   let friend = null;
   let shown = ''; // ids of the messages on screen, so nothing is redrawn until something changes
   let timer;
+  let asks = 0; // checks for messages are numbered...
+  let drawn = 0; // ...so an older answer can't draw over a newer one
 
   const getCreation = async (id) => {
     if (!found.has(id)) {
@@ -43,11 +45,14 @@ export function setupFriendView(load, createPixel) {
 
   async function showMessages() {
     const asked = friend;
+    const number = ++asks;
     const { messages } = await api(`/api/friends/messages/${encodeURIComponent(asked.id)}/`);
     const builds = messages.filter((m) => m.message_type === 'creation').reverse(); // newest first
     const creations = await Promise.all(builds.map((m) => getCreation(m.creation_id)));
     const ids = messages.map((m) => m.id).join();
-    if (asked !== friend || ids === shown) return; // another friend was picked meanwhile, or nothing is new
+    if (asked !== friend || number <= drawn) return; // another friend was picked, or a newer answer is here
+    drawn = number;
+    if (ids === shown) return; // nothing is new
     shown = ids;
 
     const from = (m) => (m.sender_id === asked.id ? asked.username : 'you');
@@ -65,7 +70,9 @@ export function setupFriendView(load, createPixel) {
   }
 
   async function showMine() {
+    const asked = friend;
     const { creations } = await api('/api/creations/mine/');
+    if (asked !== friend) return; // another friend was picked meanwhile
     // The server only shares builds the moderator approved.
     const approved = creations.filter((creation) => creation.moderation_status === 'approved');
     fill('friend-send', approved.map((creation) => card(creation, '', 'Send', async () => {
@@ -100,6 +107,7 @@ export function setupFriendView(load, createPixel) {
 
   function hide() {
     clearInterval(timer);
+    drawn = asks; // answers still on their way are out of date
     friend = null;
     $('friend-view').hidden = true;
   }

@@ -37,7 +37,7 @@ function setup({ messages = [], sendError } = {}) {
   globalThis.clearInterval = (id) => { if (id) timers[id - 1] = null; };
   globalThis.fetch = async (path, options = {}) => {
     if (path === '/api/accounts/csrf/') return json(200, { csrfToken: 'token' });
-    if (path === '/api/friends/messages/michael-id/') return json(200, { messages });
+    if (options.method !== 'POST' && path.startsWith('/api/friends/messages/')) return json(200, { messages });
     if (path === '/api/creations/mine/') return json(200, { creations: [build('lake'), build('waiting', 'pending')] });
     const saved = path.match(/^\/api\/creations\/(castle|lake)\/$/)?.[1];
     if (saved) return json(200, build(saved));
@@ -130,4 +130,55 @@ test('new messages show up on the next check, and hiding stops the checks', asyn
   page.view.hide();
   assert.deepEqual(page.timers, [null]);
   assert.equal(page.page['friend-view'].hidden, true);
+});
+
+// Holds back the server's answers to one path, so a test can deliver them in any order.
+function holdBack(path) {
+  const answers = [];
+  const fetchNow = globalThis.fetch;
+  globalThis.fetch = (asked, options) => (asked === path
+    ? new Promise((answer) => answers.push((reply) => answer(reply ?? fetchNow(asked, options))))
+    : fetchNow(asked, options));
+  return answers;
+}
+const settle = () => new Promise((done) => setTimeout(done, 5));
+const MESSAGES = '/api/friends/messages/michael-id/';
+
+test('an older check that answers last does not remove your new message', async () => {
+  const page = setup();
+  await page.view.show(MICHAEL);
+  const answers = holdBack(MESSAGES);
+  const check = page.timers[0](); // the 10-second check starts
+  const sending = page.submit('hello'); // then you send, which checks again
+  await settle();
+  answers[1](); // the newer check answers first
+  await sending;
+  answers[0](json(200, { messages: [] })); // then the older one, from before your message
+  await check;
+  assert.deepEqual(page.words('friend-chat'), ['hello']);
+});
+
+test('a slow answer still shows when the next check has already started', async () => {
+  const page = setup();
+  await page.view.show(MICHAEL);
+  const answers = holdBack(MESSAGES);
+  const check = page.timers[0]();
+  page.timers[0](); // the next check, still waiting
+  await settle();
+  answers[0](json(200, { messages: [text('1', 'michael-id', 'you there?')] }));
+  await check;
+  assert.deepEqual(page.words('friend-chat'), ['you there?']);
+});
+
+test('a late list of your builds is ignored after picking another friend', async () => {
+  const page = setup();
+  const answers = holdBack('/api/creations/mine/');
+  page.view.show(MICHAEL);
+  page.view.show({ id: 'gio-id', username: 'Gio' });
+  await settle();
+  answers[1](); // the second friend's answer arrives first
+  await settle();
+  answers[0](json(200, { creations: [] })); // then the first friend's, late
+  await settle();
+  assert.equal(page.list('friend-send')[0].children[1]?.textContent, 'Build lake');
 });
