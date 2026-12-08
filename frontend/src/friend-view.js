@@ -16,6 +16,20 @@ export function say(text, kind = '') {
   $('friends-message').className = `message ${kind}`;
 }
 
+// Returns once(key, work), which ignores a key whose work is still running, so a slow server isn't asked twice.
+export function oneAtATime() {
+  const running = new Set();
+  return async (key, work) => {
+    if (running.has(key)) return;
+    running.add(key);
+    try {
+      await work();
+    } finally {
+      running.delete(key);
+    }
+  };
+}
+
 /** load(simulationData) puts a build on the canvas. Returns show(friend) and hide(). */
 export function setupFriendView(load, createPixel) {
   const found = new Map(); // creation id -> its download, so each build is only fetched once
@@ -25,6 +39,10 @@ export function setupFriendView(load, createPixel) {
   let visit = 0; // goes up whenever a friend is opened or closed, to tell when something started on an old one
   let asks = 0; // checks for messages are numbered...
   let drawn = 0; // ...so an older answer can't draw over a newer one
+  let trouble = null; // what a failed load put on screen, so the next good check can take it down
+  let mineFailed = false; // your builds didn't load, so the next check asks for them again
+  const once = oneAtATime();
+  const fail = (error) => say((trouble = error.message), 'bad');
 
   // The download is remembered as soon as it starts, so asking again before it finishes doesn't repeat it.
   const getCreation = (id) => {
@@ -37,9 +55,10 @@ export function setupFriendView(load, createPixel) {
     return found.get(id);
   };
 
-  function card(creation, note, label, onclick) {
+  // onPicture is what clicking the preview does. Sending has none, because a sent build can't be taken back.
+  function card(creation, note, label, onclick, onPicture = null) {
     const thumb = preview(creation.simulation_data, createPixel);
-    thumb.onclick = onclick;
+    thumb.onclick = onPicture;
     return el('li', {}, thumb, el('strong', { textContent: creation.title }),
       el('p', { className: 'note', textContent: note }),
       el('button', { type: 'button', textContent: label, onclick }));
@@ -62,12 +81,14 @@ export function setupFriendView(load, createPixel) {
     shown = ids;
 
     const from = (m) => (m.sender_id === asked.id ? asked.username : 'you');
-    fill('friend-builds', builds.flatMap((m, i) => (creations[i]
-      ? [card(creations[i], `from ${from(m)} · ${new Date(m.created_at).toLocaleDateString()}`, 'Load', () => {
+    fill('friend-builds', builds.flatMap((m, i) => {
+      if (!creations[i]) return [];
+      const open = () => {
         load(creations[i].simulation_data);
         $('friends-dialog').close();
-      })]
-      : [])), 'Nothing shared yet.');
+      };
+      return [card(creations[i], `from ${from(m)} · ${new Date(m.created_at).toLocaleDateString()}`, 'Load', open, open)];
+    }), 'Nothing shared yet.');
     fill('friend-chat', messages.filter((m) => m.message_type === 'text').map((m) => el('li', {
       textContent: m.content,
       className: m.sender_id === asked.id ? '' : 'mine',
@@ -75,13 +96,15 @@ export function setupFriendView(load, createPixel) {
     $('friend-chat').scrollTop = $('friend-chat').scrollHeight;
   }
 
-  // showMessages, but a failure is only shown if the same friend is still open.
+  // The check for news. A failure is only shown if the same friend is still open, and comes down again
+  // once a check works.
   async function update() {
     const here = visit;
     try {
-      await showMessages();
+      await Promise.all([showMessages(), mineFailed && showMine()]);
+      if (here === visit && trouble && $('friends-message').textContent === trouble) say('');
     } catch (error) {
-      if (here === visit) say(error.message, 'bad');
+      if (here === visit) fail(error);
     }
   }
 
@@ -95,21 +118,33 @@ export function setupFriendView(load, createPixel) {
   }
 
   async function showMine() {
-    const asked = friend;
-    const { creations } = await api('/api/creations/mine/');
-    if (asked !== friend) return; // another friend was picked meanwhile
+    const here = visit; // not the friend: leaving and coming back to the same one is a new visit
+    mineFailed = false;
+    let creations;
+    try {
+      ({ creations } = await api('/api/creations/mine/'));
+    } catch (error) {
+      if (here === visit) {
+        mineFailed = true;
+        fill('friend-send', [], "Couldn't load your builds. Trying again…");
+      }
+      throw error;
+    }
+    if (here !== visit) return; // that friend was left meanwhile
     // The server only shares builds the moderator approved.
     const approved = creations.filter((creation) => creation.moderation_status === 'approved');
-    fill('friend-send', approved.map((creation) => card(creation, '', 'Send', async () => {
+    fill('friend-send', approved.map((creation) => card(creation, '', 'Send', () => {
       const to = friend;
       const here = visit;
-      try {
-        await api('/api/friends/messages/share/', { recipient_id: to.id, creation_id: creation.id });
-        say(`Sent "${creation.title}" to ${to.username}.`, 'ok');
-        await update();
-      } catch (error) {
-        say(here === visit ? error.message : `"${creation.title}" wasn't sent to ${to.username}: ${error.message}`, 'bad');
-      }
+      return once(`${to.id} ${creation.id}`, async () => {
+        try {
+          await api('/api/friends/messages/share/', { recipient_id: to.id, creation_id: creation.id });
+          say(`Sent "${creation.title}" to ${to.username}.`, 'ok');
+          await update();
+        } catch (error) {
+          say(here === visit ? error.message : `"${creation.title}" wasn't sent to ${to.username}: ${error.message}`, 'bad');
+        }
+      });
     })), 'No approved builds yet. Use Post Build, then send it from here.');
   }
 
@@ -141,6 +176,8 @@ export function setupFriendView(load, createPixel) {
     clearTimeout(timer);
     visit++;
     drawn = asks; // answers still on their way are out of date
+    trouble = null;
+    mineFailed = false;
     friend = null;
     $('friend-view').hidden = true;
   }
@@ -158,7 +195,7 @@ export function setupFriendView(load, createPixel) {
     try {
       await Promise.all([showMessages(), showMine()]);
     } catch (error) {
-      if (here === visit) say(error.message, 'bad');
+      if (here === visit) fail(error);
     }
     if (here === visit) checkLater();
   }

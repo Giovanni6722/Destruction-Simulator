@@ -87,6 +87,7 @@ test('a shared build shows who sent it, and Load puts it on the canvas', async (
   assert.equal(page.list('friend-builds').length, 1, 'a build that can no longer be opened is left out');
   const [thumb, title, note, load] = page.list('friend-builds')[0].children;
   assert.equal(thumb.className, 'thumb');
+  assert.equal(thumb.onclick, load.onclick, 'the picture loads it too');
   assert.equal(title.textContent, 'Build castle');
   assert.match(note.textContent, /^from Michael · /);
   load.onclick();
@@ -290,4 +291,68 @@ test('a build that failed to download appears once a later check gets it', async
   downloads[1]();
   await check;
   assert.equal(page.list('friend-builds')[0].children[1]?.textContent, 'Build castle');
+});
+
+test('only the Send button sends a build, never its picture', async () => {
+  const page = setup();
+  await page.view.show(MICHAEL);
+  assert.ok(!page.list('friend-send')[0].children[0].onclick);
+});
+
+test('clicking Send again while a build is on its way does not send it twice', async () => {
+  const page = setup();
+  await page.view.show(MICHAEL);
+  const send = page.list('friend-send')[0].children.at(-1);
+  await Promise.all([send.onclick(), send.onclick()]);
+  assert.equal(page.sent.length, 1);
+  await send.onclick();
+  assert.equal(page.sent.length, 2, 'it can be sent again once the first has gone');
+});
+
+test('the error from a failed check goes away once a check works again', async () => {
+  const page = setup();
+  await page.view.show(MICHAEL);
+  const answers = holdBack(MESSAGES);
+  const bad = page.tick();
+  await settle();
+  answers[0](json(502, {}));
+  await bad;
+  assert.equal(page.page['friends-message'].textContent, 'Server error (502)');
+  const good = page.tick();
+  await settle();
+  answers[1]();
+  await good;
+  assert.equal(page.page['friends-message'].textContent, '');
+});
+
+test('your builds are asked for again if they did not load', async () => {
+  const page = setup();
+  const answers = holdBack('/api/creations/mine/');
+  const showing = page.view.show(MICHAEL);
+  await settle();
+  answers[0](json(502, {}));
+  await showing;
+  assert.deepEqual(page.words('friend-send'), ["Couldn't load your builds. Trying again…"]);
+  const check = page.tick();
+  await settle();
+  answers[1]();
+  await check;
+  assert.equal(page.list('friend-send')[0].children[1]?.textContent, 'Build lake');
+  assert.equal(page.page['friends-message'].textContent, '');
+});
+
+test('a list of your builds from an earlier visit to the same friend is ignored', async () => {
+  for (const late of [json(200, { creations: [] }), json(502, {})]) {
+    const page = setup();
+    const answers = holdBack('/api/creations/mine/');
+    page.view.show(MICHAEL);
+    page.view.show(GIO);
+    page.view.show(MICHAEL); // back again while the first answer is still on its way
+    await settle();
+    answers[2]();
+    await settle();
+    answers[0](late);
+    await settle();
+    assert.equal(page.list('friend-send')[0].children[1]?.textContent, 'Build lake');
+  }
 });

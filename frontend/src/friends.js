@@ -1,7 +1,7 @@
 // The Friends dialog: your friend code, friend requests and your friends. Picking a friend opens their
 // side (friend-view.js). Log in with the bar at the top of the page (auth.js). API: friends/views.py.
 import { api } from './gallery.js';
-import { el, say, setupFriendView } from './friend-view.js';
+import { el, say, oneAtATime, setupFriendView } from './friend-view.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -13,6 +13,9 @@ export function setupFriends(load, createPixel) {
   const view = setupFriendView(load, createPixel);
   let me = null;
   let selected = null; // id of the friend whose side is open
+  let loads = 0; // reloads of the lists are numbered, so an older one that answers late is ignored
+  let openings = 0; // the same for opening the dialog again before the first time has loaded
+  const once = oneAtATime();
 
   // Runs a click's request, then redraws the lists. A failure shows the server's reason.
   async function act(request, done = '') {
@@ -26,7 +29,8 @@ export function setupFriends(load, createPixel) {
   }
 
   const button = (textContent, onclick, className = '') => el('button', { type: 'button', textContent, onclick, className });
-  const answer = (path, request) => () => act(() => api(`/api/friends/requests/${path}/`, { request_id: request.id }));
+  // Accept and Decline share a key, so a request is only answered once.
+  const answer = (path, request) => () => once(request.id, () => act(() => api(`/api/friends/requests/${path}/`, { request_id: request.id })));
 
   function pick(friend) {
     selected = friend.id;
@@ -36,11 +40,13 @@ export function setupFriends(load, createPixel) {
   }
 
   async function refresh() {
+    const load = ++loads;
     const [{ friends }, incoming, outgoing] = await Promise.all([
       api('/api/friends/'),
       api('/api/friends/requests/incoming/'),
       api('/api/friends/requests/outgoing/'),
     ]);
+    if (load !== loads) return; // a newer reload is on its way
     const requests = [
       ...incoming.requests.map((request) => el('li', {}, code(request.requester_id), ' wants to be friends',
         el('span', { className: 'row' }, button('Accept', answer('accept', request), 'gold'), button('Decline', answer('reject', request))))),
@@ -63,9 +69,10 @@ export function setupFriends(load, createPixel) {
   dialog.onclose = () => view.hide(); // stops checking for new messages
 
   $('show-friends').onclick = async () => {
+    const opening = ++openings;
     selected = null;
     view.hide();
-    say('');
+    say('Loading…', 'wait');
     $('friends-who').textContent = '';
     $('friends-main').hidden = true;
     dialog.showModal();
@@ -74,8 +81,11 @@ export function setupFriends(load, createPixel) {
       $('friends-who').textContent = `signed in as ${me.username}`;
       $('friend-code').value = me.id;
       await refresh();
+      if (opening !== openings) return;
+      say('');
       $('friends-main').hidden = false;
     } catch (error) {
+      if (opening !== openings) return;
       if (error.message === 'Authentication required.') say('Close this and log in at the top of the page to see your friends.', 'wait');
       else say(error.message, 'bad');
     }
@@ -95,15 +105,18 @@ export function setupFriends(load, createPixel) {
     e.preventDefault();
     const recipient_id = $('friend-add-code').value.trim();
     if (!recipient_id) return;
-    return act(async () => {
+    return once(`add ${recipient_id}`, () => act(async () => {
       await api('/api/friends/requests/send/', { recipient_id });
       $('friend-add-code').value = '';
-    }, 'Friend request sent.');
+    }, 'Friend request sent.'));
   };
 
   $('friend-remove').onclick = () => {
     const name = $('friend-name').textContent;
-    if (!confirm(`Remove ${name} from your friends?`)) return;
-    return act(() => api('/api/friends/remove/', { friend_id: selected }), `Removed ${name}.`);
+    const friend_id = selected;
+    return once(`remove ${friend_id}`, async () => {
+      if (!confirm(`Remove ${name} from your friends?`)) return;
+      await act(() => api('/api/friends/remove/', { friend_id }), `Removed ${name}.`);
+    });
   };
 }

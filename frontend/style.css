@@ -300,6 +300,7 @@ button.gold:not(:disabled):hover { color: #000; background: linear-gradient(#fff
 .cards li:has(.thumb) { display: grid; gap: 4px; align-content: start; justify-items: start; padding: 6px; background: var(--panel); border: 1px solid var(--light); }
 .cards li.note { grid-column: 1 / -1; }
 .cards .thumb { justify-self: stretch; width: 100%; aspect-ratio: 4 / 3; cursor: pointer; }
+.cards.small .thumb { cursor: default; } /* sending is the button's job only */
 .cards li p:empty { display: none; }
 .chat { max-height: 112px; overflow-y: auto; padding: 0; grid-auto-rows: max-content; align-content: start; }
 .chat li { justify-self: start; max-width: 80%; padding: 4px 8px; background: var(--panel); border: 1px solid var(--light); }
