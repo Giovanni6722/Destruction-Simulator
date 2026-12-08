@@ -19,7 +19,7 @@ const SIZES = [
   { name: 'Huge', width: 240, height: 180 },
 ];
 const TICKS_PER_SECOND = 60; // engine ticks per second at 1x speed
-const MAX_TICKS_PER_FRAME = 3;
+const MAX_TICKS_PER_FRAME = 6;
 const SIM_BUDGET_MS = 10;
 const MAX_UNDO = 30;
 
