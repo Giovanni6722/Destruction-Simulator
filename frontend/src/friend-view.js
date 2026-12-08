@@ -22,6 +22,7 @@ export function setupFriendView(load, createPixel) {
   let friend = null;
   let shown = ''; // ids of the messages on screen, so nothing is redrawn until something changes
   let timer;
+  let visit = 0; // goes up whenever a friend is opened or closed, to tell when something started on an old one
   let asks = 0; // checks for messages are numbered...
   let drawn = 0; // ...so an older answer can't draw over a newer one
 
@@ -69,6 +70,25 @@ export function setupFriendView(load, createPixel) {
     $('friend-chat').scrollTop = $('friend-chat').scrollHeight;
   }
 
+  // showMessages, but a failure is only shown if the same friend is still open.
+  async function update() {
+    const here = visit;
+    try {
+      await showMessages();
+    } catch (error) {
+      if (here === visit) say(error.message, 'bad');
+    }
+  }
+
+  // Books the next check only once this one has answered, so a slow server never has checks piling up.
+  function checkLater() {
+    const here = visit;
+    timer = setTimeout(async () => {
+      await update();
+      if (here === visit) checkLater(); // otherwise this friend was left, so the loop ends
+    }, REFRESH_MS);
+  }
+
   async function showMine() {
     const asked = friend;
     const { creations } = await api('/api/creations/mine/');
@@ -77,12 +97,13 @@ export function setupFriendView(load, createPixel) {
     const approved = creations.filter((creation) => creation.moderation_status === 'approved');
     fill('friend-send', approved.map((creation) => card(creation, '', 'Send', async () => {
       const to = friend;
+      const here = visit;
       try {
         await api('/api/friends/messages/share/', { recipient_id: to.id, creation_id: creation.id });
         say(`Sent "${creation.title}" to ${to.username}.`, 'ok');
-        await showMessages();
+        if (friend) await update();
       } catch (error) {
-        say(error.message, 'bad');
+        say(here === visit ? error.message : `"${creation.title}" wasn't sent to ${to.username}: ${error.message}`, 'bad');
       }
     })), 'No approved builds yet. Use Post Build, then send it from here.');
   }
@@ -94,19 +115,26 @@ export function setupFriendView(load, createPixel) {
     const content = input.value.trim();
     if (!content || send.disabled) return;
     send.disabled = true;
+    const to = friend;
+    const here = visit;
     try {
-      await api('/api/friends/messages/send/', { recipient_id: friend.id, content });
-      input.value = '';
-      say('');
-      await showMessages();
+      await api('/api/friends/messages/send/', { recipient_id: to.id, content });
+      if (here === visit) { // otherwise the box belongs to the next friend by now
+        input.value = '';
+        say('');
+      }
+      if (friend) await update();
     } catch (error) {
-      say(error.message, 'bad'); // what they typed stays in the box to try again
+      // what they typed stays in the box to try again, unless they have moved on
+      say(here === visit ? error.message : `Your message to ${to.username} wasn't sent: ${error.message}`, 'bad');
+    } finally {
+      send.disabled = false;
     }
-    send.disabled = false;
   };
 
   function hide() {
-    clearInterval(timer);
+    clearTimeout(timer);
+    visit++;
     drawn = asks; // answers still on their way are out of date
     friend = null;
     $('friend-view').hidden = true;
@@ -121,12 +149,13 @@ export function setupFriendView(load, createPixel) {
     $('friend-chat-input').placeholder = `Message ${next.username}`;
     for (const id of ['friend-builds', 'friend-send', 'friend-chat']) fill(id, [], 'Loading…');
     $('friend-view').hidden = false;
-    timer = setInterval(() => showMessages().catch((error) => say(error.message, 'bad')), REFRESH_MS);
+    const here = visit;
     try {
       await Promise.all([showMessages(), showMine()]);
     } catch (error) {
-      say(error.message, 'bad');
+      if (here === visit) say(error.message, 'bad');
     }
+    if (here === visit) checkLater();
   }
 
   return { show, hide };

@@ -20,15 +20,15 @@ function fakeElement() {
 
 const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
 const ME = { id: '6756a1c2e4b0f93d21a7c4e9', username: 'Patrick', email: 'p@example.com' };
-const realTimers = { setInterval, clearInterval };
+const realTimers = { setTimeout, clearTimeout };
 
 function setup({ loggedIn = true, friends = [], incoming = [], outgoing = [], error, confirmed = true } = {}) {
   const page = {};
   const sent = [];
   const $ = (id) => (page[id] ??= fakeElement());
   globalThis.document = { getElementById: $, createElement: fakeElement };
-  globalThis.setInterval = () => 1;
-  globalThis.clearInterval = () => {};
+  globalThis.setTimeout = () => 1; // no real checks for messages while testing
+  globalThis.clearTimeout = () => {};
   globalThis.confirm = () => confirmed;
   globalThis.fetch = async (path, options = {}) => {
     if (path === '/api/accounts/csrf/') return json(200, { csrfToken: 'token' });

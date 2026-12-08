@@ -24,17 +24,18 @@ const build = (id, moderation_status = 'approved') => ({
 const text = (id, sender_id, content) => ({ id, sender_id, message_type: 'text', content, created_at: '2026-12-02T00:00:00Z' });
 const shared = (id, sender_id, creation_id) => ({ id, sender_id, message_type: 'creation', creation_id, created_at: '2026-12-02T00:00:00Z' });
 const MICHAEL = { id: 'michael-id', username: 'Michael' };
+const GIO = { id: 'gio-id', username: 'Gio' };
 
-const realTimers = { setInterval, clearInterval };
+const realTimers = { setTimeout, clearTimeout };
 
 function setup({ messages = [], sendError } = {}) {
   const page = {};
   const sent = [];
   const loaded = [];
-  const timers = [];
+  const timers = []; // checks that are booked and have not run yet
   globalThis.document = { getElementById: (id) => (page[id] ??= fakeElement()), createElement: fakeElement };
-  globalThis.setInterval = (run) => timers.push(run);
-  globalThis.clearInterval = (id) => { if (id) timers[id - 1] = null; };
+  globalThis.setTimeout = (run) => { timers.push(run); return run; };
+  globalThis.clearTimeout = (run) => { if (timers.includes(run)) timers.splice(timers.indexOf(run), 1); };
   globalThis.fetch = async (path, options = {}) => {
     if (path === '/api/accounts/csrf/') return json(200, { csrfToken: 'token' });
     if (options.method !== 'POST' && path.startsWith('/api/friends/messages/')) return json(200, { messages });
@@ -54,6 +55,7 @@ function setup({ messages = [], sendError } = {}) {
     sent,
     loaded,
     timers,
+    tick: () => timers.shift()(), // the 10 seconds are up
     messages,
     view,
     list: (id) => page[id].children,
@@ -125,10 +127,10 @@ test('new messages show up on the next check, and hiding stops the checks', asyn
   const page = setup();
   await page.view.show(MICHAEL);
   page.messages.push(text('1', 'michael-id', 'you there?'));
-  await page.timers[0]();
+  await page.tick();
   assert.deepEqual(page.words('friend-chat'), ['you there?']);
   page.view.hide();
-  assert.deepEqual(page.timers, [null]);
+  assert.equal(page.timers.length, 0);
   assert.equal(page.page['friend-view'].hidden, true);
 });
 
@@ -141,14 +143,14 @@ function holdBack(path) {
     : fetchNow(asked, options));
   return answers;
 }
-const settle = () => new Promise((done) => setTimeout(done, 5));
+const settle = () => new Promise((done) => realTimers.setTimeout(done, 5));
 const MESSAGES = '/api/friends/messages/michael-id/';
 
 test('an older check that answers last does not remove your new message', async () => {
   const page = setup();
   await page.view.show(MICHAEL);
   const answers = holdBack(MESSAGES);
-  const check = page.timers[0](); // the 10-second check starts
+  const check = page.tick(); // the 10-second check starts
   const sending = page.submit('hello'); // then you send, which checks again
   await settle();
   answers[1](); // the newer check answers first
@@ -158,27 +160,96 @@ test('an older check that answers last does not remove your new message', async 
   assert.deepEqual(page.words('friend-chat'), ['hello']);
 });
 
-test('a slow answer still shows when the next check has already started', async () => {
+test('a slow answer still shows when another check has started since', async () => {
   const page = setup();
   await page.view.show(MICHAEL);
   const answers = holdBack(MESSAGES);
-  const check = page.timers[0]();
-  page.timers[0](); // the next check, still waiting
+  const check = page.tick();
+  const sending = page.submit('hello'); // sending checks again, and that answer is still on its way
   await settle();
   answers[0](json(200, { messages: [text('1', 'michael-id', 'you there?')] }));
   await check;
   assert.deepEqual(page.words('friend-chat'), ['you there?']);
+  answers[1]();
+  await sending;
 });
 
 test('a late list of your builds is ignored after picking another friend', async () => {
   const page = setup();
   const answers = holdBack('/api/creations/mine/');
   page.view.show(MICHAEL);
-  page.view.show({ id: 'gio-id', username: 'Gio' });
+  page.view.show(GIO);
   await settle();
   answers[1](); // the second friend's answer arrives first
   await settle();
   answers[0](json(200, { creations: [] })); // then the first friend's, late
   await settle();
   assert.equal(page.list('friend-send')[0].children[1]?.textContent, 'Build lake');
+});
+
+test('the next check is only booked once the last one has answered', async () => {
+  const page = setup();
+  await page.view.show(MICHAEL);
+  const answers = holdBack(MESSAGES);
+  const check = page.tick();
+  await settle();
+  assert.equal(page.timers.length, 0);
+  answers[0]();
+  await check;
+  assert.equal(page.timers.length, 1);
+});
+
+test('a check still waiting when you switch friends shows no error and starts no second loop', async () => {
+  const page = setup();
+  await page.view.show(MICHAEL);
+  const answers = holdBack(MESSAGES);
+  const check = page.tick();
+  await page.view.show(GIO);
+  answers[0](json(500, { error: 'Server error' }));
+  await check;
+  assert.notEqual(page.page['friends-message']?.textContent, 'Server error');
+  assert.equal(page.timers.length, 1);
+});
+
+test('a first load that fails after you switch friends is not shown to the next one', async () => {
+  const page = setup();
+  const answers = holdBack('/api/creations/mine/');
+  const left = page.view.show(MICHAEL);
+  page.view.show(GIO);
+  await settle();
+  answers[0](json(500, { error: 'Server error' }));
+  await left;
+  assert.notEqual(page.page['friends-message']?.textContent, 'Server error');
+});
+
+test('a message that finishes after you switch friends leaves the new box alone', async () => {
+  for (const [reply, said] of [
+    [undefined, undefined], // it went through: nothing to say
+    [json(400, { error: 'Not friends.' }), "Your message to Michael wasn't sent: Not friends."],
+  ]) {
+    const page = setup();
+    await page.view.show(MICHAEL);
+    const answers = holdBack('/api/friends/messages/send/');
+    const sending = page.submit('for Michael');
+    await settle();
+    await page.view.show(GIO);
+    page.page['friend-chat-input'].value = 'half typed to Gio';
+    answers[0](reply);
+    await sending;
+    assert.equal(page.page['friend-chat-input'].value, 'half typed to Gio');
+    assert.equal(page.page['friends-message']?.textContent, said);
+    assert.equal(page.page['friend-chat-send'].disabled, false);
+  }
+});
+
+test('a build that fails to send after you switch friends says who it was for', async () => {
+  const page = setup();
+  await page.view.show(MICHAEL);
+  const answers = holdBack('/api/friends/messages/share/');
+  const sending = page.list('friend-send')[0].children.at(-1).onclick();
+  await settle();
+  await page.view.show(GIO);
+  answers[0](json(400, { error: 'Not friends.' }));
+  await sending;
+  assert.equal(page.page['friends-message'].textContent, '"Build lake" wasn\'t sent to Michael: Not friends.');
 });
