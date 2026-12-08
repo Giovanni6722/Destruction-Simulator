@@ -1,17 +1,41 @@
 import { Solid, Powder, Liquid, Gas, Fire as FireCategory } from './categories.js';
 
-function blastBoundaryAt(dx, dy, centerX, centerY, radius) {
-  const angle = Math.atan2(dy, dx);
-  const variation = (
-    Math.sin(angle * 3 + centerX * 0.71 + centerY * 0.37)
-    + 0.5 * Math.sin(angle * 5 + centerX * 0.23 - centerY * 0.89)
-  ) / 1.5;
-  return radius + variation * C4.edgeRoughness;
+const blastOffsetsByRadius = new Map();
+function blastOffsets(radius) {
+  let offsets = blastOffsetsByRadius.get(radius);
+  if (offsets) return offsets;
+  const reach = radius + C4.edgeRoughness;
+  const span = Math.ceil(reach);
+  const list = [];
+  for (let dy = -span; dy <= span; dy++) {
+    for (let dx = -span; dx <= span; dx++) {
+      if (Math.hypot(dx, dy) <= reach) list.push([dx, dy]);
+    }
+  }
+  offsets = {
+    count: list.length,
+    dx: Int8Array.from(list, ([dx]) => dx),
+    dy: Int8Array.from(list, ([, dy]) => dy),
+    distance: Float64Array.from(list, ([dx, dy]) => Math.hypot(dx, dy)),
+    sin3: Float64Array.from(list, ([dx, dy]) => Math.sin(Math.atan2(dy, dx) * 3)),
+    cos3: Float64Array.from(list, ([dx, dy]) => Math.cos(Math.atan2(dy, dx) * 3)),
+    sin5: Float64Array.from(list, ([dx, dy]) => Math.sin(Math.atan2(dy, dx) * 5)),
+    cos5: Float64Array.from(list, ([dx, dy]) => Math.cos(Math.atan2(dy, dx) * 5)),
+  };
+  blastOffsetsByRadius.set(radius, offsets);
+  return offsets;
 }
 
+const BLAST_CENTER_DEPTH = 5;
+
 function detonateC4(world, x, y) {
+  const { width, height, cells } = world.grid;
+  const size = width * height;
+  const isCharge = (pixel) => pixel instanceof C4 || pixel?.explosive;
   const explosions = [];
-  const queuedC4 = new Set();
+  const queued = new Uint8Array(size);
+  const owner = new Int32Array(size);
+  const notCharge = new Uint8Array(size);
   const makeBlastFire = (driftDirection) => {
     const flame = new Fire(Fire.lifetime, 'c4');
     flame.lastUpdatedTick = world.tick;
@@ -20,84 +44,151 @@ function detonateC4(world, x, y) {
     return flame;
   };
   const scheduleCharge = (chargeX, chargeY) => {
-    const startKey = `${chargeX},${chargeY}`;
-    if (queuedC4.has(startKey)) return;
+    const start = chargeY * width + chargeX;
+    if (queued[start]) return;
     const charge = [];
-    const cells = [[chargeX, chargeY]];
-    const visited = new Set();
-
-    while (cells.length > 0) {
-      const [cellX, cellY] = cells.pop();
-      const key = `${cellX},${cellY}`;
-      const pixel = world.get(cellX, cellY);
-      if (visited.has(key) || (!(pixel instanceof C4) && !pixel?.explosive)) continue;
-      visited.add(key);
-      charge.push([cellX, cellY]);
+    const pending = [start];
+    while (pending.length > 0) {
+      const i = pending.pop();
+      if (queued[i] || !isCharge(cells[i])) continue;
+      queued[i] = 1;
+      owner[i] = explosions.length + 1;
+      charge.push(i);
+      const cellX = i % width;
+      const cellY = (i - cellX) / width;
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
-          if (dx !== 0 || dy !== 0) cells.push([cellX + dx, cellY + dy]);
+          const nx = cellX + dx;
+          const ny = cellY + dy;
+          if ((dx !== 0 || dy !== 0) && nx >= 0 && ny >= 0 && nx < width && ny < height) pending.push(ny * width + nx);
         }
       }
     }
-
     if (charge.length === 0) return;
-    for (const [cellX, cellY] of charge) {
-      const key = `${cellX},${cellY}`;
-      queuedC4.add(key);
-    }
     const radius = Math.min(C4.maxBlastRadius, C4.blastRadius + Math.floor(Math.log2(charge.length)));
-    const centerX = charge.reduce((sum, [cellX]) => sum + cellX, 0) / charge.length;
-    const centerY = charge.reduce((sum, [, cellY]) => sum + cellY, 0) / charge.length;
-    explosions.push({ radius, charge, centerX, centerY });
+    let sumX = 0;
+    let sumY = 0;
+    for (const i of charge) {
+      sumX += i % width;
+      sumY += Math.floor(i / width);
+    }
+    explosions.push({ radius, charge, centerX: sumX / charge.length, centerY: sumY / charge.length });
+  };
+
+  const inBlast = new Uint8Array(size);
+  const blastCells = [];
+  const depths = new Float64Array(size);
+  const signX = new Int8Array(size);
+  const signY = new Int8Array(size);
+  const drifts = new Int8Array(size);
+  const hit = (i, depth, dx, dy, chargeCenterX, chargeCenterY) => {
+    if (inBlast[i] && depth <= depths[i]) return;
+    if (!inBlast[i]) {
+      inBlast[i] = 1;
+      blastCells.push(i);
+    }
+    const blastX = i % width;
+    const blastY = (i - blastX) / width;
+    depths[i] = depth;
+    signX[i] = Math.sign(dx);
+    signY[i] = Math.sign(dy);
+    drifts[i] = Math.sign(blastX - chargeCenterX) || (blastY < chargeCenterY ? -1 : 1);
   };
 
   scheduleCharge(x, y);
-  const blastCells = new Set();
-  const blastDepths = new Map();
+  const layer = new Uint8Array(size);
   for (let nextExplosion = 0; nextExplosion < explosions.length; nextExplosion++) {
     const { radius, charge, centerX: chargeCenterX, centerY: chargeCenterY } = explosions[nextExplosion];
-    const reach = radius + C4.edgeRoughness;
-    for (const [centerX, centerY] of charge) {
-      for (let blastY = Math.floor(centerY - reach); blastY <= Math.ceil(centerY + reach); blastY++) {
-        for (let blastX = Math.floor(centerX - reach); blastX <= Math.ceil(centerX + reach); blastX++) {
-          if (!world.grid.inBounds(blastX, blastY)) continue;
-          const dx = blastX - centerX;
-          const dy = blastY - centerY;
-          const distance = Math.hypot(dx, dy);
-          const boundary = blastBoundaryAt(dx, dy, centerX, centerY, radius);
-          if (distance > boundary) continue;
-
-          const key = `${blastX},${blastY}`;
-          blastCells.add(key);
-          const depth = boundary - distance;
-          if (!blastDepths.has(key) || depth > blastDepths.get(key).depth) {
-            const driftDirection = Math.sign(blastX - chargeCenterX) || (blastY < chargeCenterY ? -1 : 1);
-            blastDepths.set(key, { depth, dx: Math.sign(dx), dy: Math.sign(dy), driftDirection });
-          }
-
-          const pixel = world.get(blastX, blastY);
-          if ((pixel instanceof C4 || pixel?.explosive) && !queuedC4.has(key)) {
-            scheduleCharge(blastX, blastY);
+    const tag = nextExplosion + 1;
+    let ring = [];
+    for (const i of charge) {
+      const cellX = i % width;
+      const cellY = (i - cellX) / width;
+      let edge = false;
+      for (let dy = -1; dy <= 1 && !edge; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = cellX + dx;
+          const ny = cellY + dy;
+          if (nx >= 0 && ny >= 0 && nx < width && ny < height && owner[ny * width + nx] !== tag) {
+            edge = true;
+            break;
           }
         }
+      }
+      if (edge) {
+        layer[i] = 1;
+        ring.push(i);
+      }
+    }
+    for (let depthStep = 2; depthStep <= BLAST_CENTER_DEPTH && ring.length > 0; depthStep++) {
+      const next = [];
+      for (const i of ring) {
+        const cellX = i % width;
+        const cellY = (i - cellX) / width;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = cellX + dx;
+            const ny = cellY + dy;
+            if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+            const j = ny * width + nx;
+            if (owner[j] === tag && layer[j] === 0) {
+              layer[j] = depthStep;
+              next.push(j);
+            }
+          }
+        }
+      }
+      ring = next;
+    }
+
+    const offsets = blastOffsets(radius);
+    for (const center of charge) {
+      const centerX = center % width;
+      const centerY = (center - centerX) / width;
+      if (layer[center] === 0) {
+        const variation = (Math.sin(centerX * 0.71 + centerY * 0.37) + 0.5 * Math.sin(centerX * 0.23 - centerY * 0.89)) / 1.5;
+        hit(center, radius + variation * C4.edgeRoughness, 0, 0, chargeCenterX, chargeCenterY);
+        continue;
+      }
+      const phase3 = centerX * 0.71 + centerY * 0.37;
+      const phase5 = centerX * 0.23 - centerY * 0.89;
+      const sinP3 = Math.sin(phase3);
+      const cosP3 = Math.cos(phase3);
+      const sinP5 = Math.sin(phase5);
+      const cosP5 = Math.cos(phase5);
+      const { count, distance, sin3, cos3, sin5, cos5 } = offsets;
+      for (let k = 0; k < count; k++) {
+        const dx = offsets.dx[k];
+        const dy = offsets.dy[k];
+        const blastX = centerX + dx;
+        const blastY = centerY + dy;
+        if (blastX < 0 || blastY < 0 || blastX >= width || blastY >= height) continue;
+        const variation = (sin3[k] * cosP3 + cos3[k] * sinP3 + 0.5 * (sin5[k] * cosP5 + cos5[k] * sinP5)) / 1.5;
+        const boundary = radius + variation * C4.edgeRoughness;
+        if (distance[k] > boundary) continue;
+        const i = blastY * width + blastX;
+        const depth = boundary - distance[k];
+        if (!inBlast[i] || depth > depths[i]) hit(i, depth, dx, dy, chargeCenterX, chargeCenterY);
+        if (queued[i] || notCharge[i]) continue;
+        if (isCharge(cells[i])) scheduleCharge(blastX, blastY);
+        else notCharge[i] = 1;
       }
     }
   }
 
-  const thrown = new Map();
-  for (const key of blastCells) {
-    const [blastX, blastY] = key.split(',').map(Number);
-    const pixel = world.get(blastX, blastY);
-    const { depth, dx, dy } = blastDepths.get(key);
-    if ((pixel instanceof Powder || pixel instanceof Liquid) && depth <= C4.throwDepth) {
-      thrown.set(key, { pixel, dx, dy });
+  const thrown = [];
+  for (const i of blastCells) {
+    const pixel = cells[i];
+    if ((pixel instanceof Powder || pixel instanceof Liquid) && depths[i] <= C4.throwDepth) {
+      thrown.push(i);
       continue;
     }
-    world.set(blastX, blastY, makeBlastFire(blastDepths.get(key).driftDirection));
+    world.set(i % width, Math.floor(i / width), makeBlastFire(drifts[i]));
   }
 
-  for (const { pixel, dx, dy } of thrown.values()) {
-    pixel.blastMotion = { dx, dy, steps: C4.throwDistance };
+  for (const i of thrown) {
+    const pixel = cells[i];
+    pixel.blastMotion = { dx: signX[i], dy: signY[i], steps: C4.throwDistance };
     pixel.lastUpdatedTick = world.tick;
   }
 }
@@ -110,18 +201,20 @@ function igniteFuel(world, x, y, fuel) {
   world.set(x, y, new Fire(fuel.burnRate ?? Fire.lifetime));
 }
 
+const FUEL_NEIGHBORS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+
 function igniteNearbyFuel(source, x, y, world) {
-  const neighbors = [[0, -1], [1, 0], [0, 1], [-1, 0]];
-  const fuels = [];
+  const neighbors = FUEL_NEIGHBORS;
+  let fuels = null;
   for (const [dx, dy] of neighbors) {
     const fuelX = x + dx;
     const fuelY = y + dy;
     const fuel = world.get(fuelX, fuelY);
     if (!fuel?.flammable || (source === 'c4' && fuel.blastMotion)) continue;
-    fuels.push({ fuel, x: fuelX, y: fuelY });
+    (fuels ??= []).push({ fuel, x: fuelX, y: fuelY });
   }
 
-  if (fuels.length === 0) return true;
+  if (fuels === null) return true;
 
   for (const target of fuels) {
     const { fuel } = target;
@@ -441,13 +534,18 @@ export class Metal extends Solid {
 
 /** Fire and fully heated metal touching a cell; each one adds to sand's melting. */
 function heatSourcesAround(x, y, world) {
+  const { width, height, cells } = world.grid;
+  const i = y * width + x;
   let sources = 0;
-  for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
-    const neighbor = world.get(x + dx, y + dy);
-    if (neighbor?.type === 'fire' || neighbor?.type === 'lava'
-      || (neighbor?.type === 'metal' && neighbor.isHot)) sources++;
-  }
+  if (y > 0 && isHeatSource(cells[i - width])) sources++;
+  if (x + 1 < width && isHeatSource(cells[i + 1])) sources++;
+  if (y + 1 < height && isHeatSource(cells[i + width])) sources++;
+  if (x > 0 && isHeatSource(cells[i - 1])) sources++;
   return sources;
+}
+
+function isHeatSource(pixel) {
+  return pixel !== null && (pixel.type === 'fire' || pixel.type === 'lava' || (pixel.type === 'metal' && pixel.isHot));
 }
 
 export class Sand extends Powder {
@@ -503,10 +601,11 @@ export class Snow extends Powder {
   }
 
   update(x, y, world) {
-    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+    for (const [dx, dy] of FUEL_NEIGHBORS) {
       const neighbor = world.get(x + dx, y + dy);
-      if (neighbor?.type === 'fire' || neighbor?.type === 'lava'
-        || neighbor?.heatLevel > 0 || neighbor?.isMolten === true) this.meltProgress++;
+      if (!neighbor || neighbor.type === 'snow') continue;
+      if (neighbor.type === 'fire' || neighbor.type === 'lava'
+        || neighbor.heatLevel > 0 || neighbor.isMolten === true) this.meltProgress++;
     }
     if (world.heat.get(x, y) >= Snow.meltTemperature) this.meltProgress++;
     if (this.meltProgress >= Snow.meltTicks) {
@@ -669,72 +768,82 @@ export class Plant extends Solid {
   get waterRequired() { return this._waterRequired; }
 
   update(x, y, world) {
+    const { width, height, cells } = world.grid;
     const component = this.findComponent(x, y, world);
-    const leader = component.leader;
-    if (leader.x !== x || leader.y !== y) return;
+    if (component.leader !== y * width + x) return;
 
-    const storedWater = Math.max(...component.map(({ pixel }) => pixel.growthWater));
+    let storedWater = 0;
+    for (const pixel of component.pixels) storedWater = Math.max(storedWater, pixel.growthWater);
     const waterCells = new Set();
-    for (const { x: cellX, y: cellY } of component) {
-      for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
-        const waterX = cellX + dx;
-        const waterY = cellY + dy;
-        if (world.get(waterX, waterY)?.type === 'water') waterCells.add(`${waterX},${waterY}`);
-      }
+    for (const i of component) {
+      const cellX = i % width;
+      if (i >= width && cells[i - width]?.type === 'water') waterCells.add(i - width);
+      if (cellX + 1 < width && cells[i + 1]?.type === 'water') waterCells.add(i + 1);
+      if (i + width < cells.length && cells[i + width]?.type === 'water') waterCells.add(i + width);
+      if (cellX > 0 && cells[i - 1]?.type === 'water') waterCells.add(i - 1);
     }
 
     const growthWater = storedWater + waterCells.size;
-    for (const { pixel } of component) pixel.growthWater = growthWater;
+    for (const pixel of component.pixels) pixel.growthWater = growthWater;
     if (growthWater < this.waterRequired) return;
 
+    const [gx, gy] = this.growthDirection;
     const targets = [];
-    const seenTargets = new Set();
-    for (const { x: cellX, y: cellY } of component) {
-      const targetX = cellX + this.growthDirection[0];
-      const targetY = cellY + this.growthDirection[1];
-      const key = `${targetX},${targetY}`;
-      if (!seenTargets.has(key) && world.isEmpty(targetX, targetY)) {
-        seenTargets.add(key);
-        targets.push([targetX, targetY]);
-      }
+    for (const i of component) {
+      const targetX = (i % width) + gx;
+      const targetY = Math.floor(i / width) + gy;
+      if (targetX < 0 || targetY < 0 || targetX >= width || targetY >= height) continue;
+      const target = targetY * width + targetX;
+      if (cells[target] === null) targets.push(target);
     }
     if (targets.length === 0) return;
 
-    const [targetX, targetY] = targets[Math.floor(world.random() * targets.length)];
+    const target = targets[Math.floor(world.random() * targets.length)];
     const newPlant = new this.constructor({
       burnRate: this.burnRate,
       growthDirection: this.growthDirection,
       waterRequired: this.waterRequired,
     });
-    for (const key of [...waterCells].slice(0, this.waterRequired)) {
-      const [waterX, waterY] = key.split(',').map(Number);
-      world.set(waterX, waterY, null);
+    let used = 0;
+    for (const i of waterCells) {
+      if (used++ >= this.waterRequired) break;
+      cells[i] = null;
     }
     newPlant.growthWater = 0;
-    world.set(targetX, targetY, newPlant);
-    for (const { pixel } of component) pixel.growthWater = newPlant.growthWater;
+    cells[target] = newPlant;
+    for (const pixel of component.pixels) pixel.growthWater = 0;
+    world.plantStamp[target] = world.tick;
+    world.plantComponentId[target] = world.plantComponentId[component.leader];
   }
 
   findComponent(x, y, world) {
-    const key = `${x},${y}`;
-    const cached = world.plantComponents.get(key);
-    if (cached) return cached;
+    const { width, cells } = world.grid;
+    const { plantStamp: stamp, plantComponentId: ids, plantComponentList: list, tick } = world;
+    const start = y * width + x;
+    if (stamp[start] === tick) return list[ids[start]];
 
+    const id = list.length;
     const component = [];
-    const pending = [[x, y]];
-    const visited = new Set();
+    const pixels = [];
+    let leader = start;
+    const pending = [start];
     while (pending.length > 0) {
-      const [cellX, cellY] = pending.pop();
-      const key = `${cellX},${cellY}`;
-      if (visited.has(key) || world.get(cellX, cellY)?.type !== this.type) continue;
-      visited.add(key);
-      component.push({ x: cellX, y: cellY, pixel: world.get(cellX, cellY) });
-      pending.push([cellX - 1, cellY], [cellX + 1, cellY], [cellX, cellY - 1], [cellX, cellY + 1]);
+      const i = pending.pop();
+      if (stamp[i] === tick || cells[i]?.type !== this.type) continue;
+      stamp[i] = tick;
+      ids[i] = id;
+      component.push(i);
+      pixels.push(cells[i]);
+      if (i < leader) leader = i;
+      const cellX = i % width;
+      if (cellX > 0) pending.push(i - 1);
+      if (cellX + 1 < width) pending.push(i + 1);
+      if (i >= width) pending.push(i - width);
+      if (i + width < cells.length) pending.push(i + width);
     }
-    component.leader = component.reduce((best, cell) => (
-      cell.y < best.y || (cell.y === best.y && cell.x < best.x) ? cell : best
-    ));
-    for (const cell of component) world.plantComponents.set(`${cell.x},${cell.y}`, component);
+    component.leader = leader;
+    component.pixels = pixels;
+    list.push(component);
     return component;
   }
 }
@@ -769,13 +878,18 @@ export class Lava extends Liquid {
   }
 
   update(x, y, world) {
-    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
-      if (world.get(x + dx, y + dy)?.type !== 'water') continue;
+    const { width, height, cells } = world.grid;
+    const i = y * width + x;
+    const up = y > 0 ? cells[i - width] : null;
+    const right = x + 1 < width ? cells[i + 1] : null;
+    const down = y + 1 < height ? cells[i + width] : null;
+    const left = x > 0 ? cells[i - 1] : null;
+    if (up?.type === 'water' || right?.type === 'water' || down?.type === 'water' || left?.type === 'water') {
       world.set(x, y, new Stone());
       return;
     }
 
-    igniteNearbyFuel(null, x, y, world);
+    if (up?.flammable || right?.flammable || down?.flammable || left?.flammable) igniteNearbyFuel(null, x, y, world);
     super.update(x, y, world);
   }
 }
@@ -791,6 +905,10 @@ export class Steam extends Gas {
   static lifetime = 100;
 }
 
+const isC4Flame = (pixel) => pixel?.type === 'fire' && pixel.source === 'c4';
+
+const C4_DETOURS = { [-1]: [[-1, -1], [1, -1], [-1, 0], [1, 0]], 1: [[1, -1], [-1, -1], [1, 0], [-1, 0]] };
+
 export class Fire extends FireCategory {
   static type = 'fire';
   static symbol = 'f';
@@ -804,6 +922,8 @@ export class Fire extends FireCategory {
   constructor(lifetime, source = null) {
     super(lifetime);
     this.source = source;
+    this.blastWave = null;
+    this.blastDriftDirection = undefined;
   }
 
   canDisplace(other, rising = false) {
@@ -814,22 +934,28 @@ export class Fire extends FireCategory {
   }
 
   tryC4Move(x, y, targetX, targetY, world) {
-    if (world.get(targetX, targetY)?.source === 'c4') return false;
+    if (isC4Flame(world.get(targetX, targetY))) return false;
     return world.tryMove(x, y, targetX, targetY);
   }
 
   updateAsGas(x, y, world) {
     if (this.source === 'c4') {
       const direction = this.blastDriftDirection || (world.random() < 0.5 ? -1 : 1);
-      for (const [dx, dy] of [[0, -1], [direction, -1], [-direction, -1]]) {
-        if (!this.tryC4Move(x, y, x + dx, y + dy, world)) continue;
-        return;
+      const { width, cells } = world.grid;
+      const above = y - 1;
+      for (let move = 0; move < 3 && above >= 0; move++) {
+        const targetX = x + (move === 0 ? 0 : move === 1 ? direction : -direction);
+        if (targetX < 0 || targetX >= width) continue;
+        if (isC4Flame(cells[above * width + targetX])) continue;
+        if (world.tryMove(x, y, targetX, above)) return;
       }
 
-      for (const driftX of [direction, -direction]) {
+      for (let side = 0; side < 2; side++) {
+        const driftX = side === 0 ? direction : -direction;
         for (let distance = 1; distance <= C4.flameSpreadDistance; distance++) {
           const targetX = x + driftX * distance;
-          const target = world.get(targetX, y);
+          if (targetX < 0 || targetX >= width) break;
+          const target = cells[y * width + targetX];
           if (target === null) {
             if (this.tryC4Move(x, y, targetX, y, world)) {
               this.blastDriftDirection = driftX;
@@ -837,7 +963,7 @@ export class Fire extends FireCategory {
             }
             break;
           }
-          if (target?.source === 'c4') continue;
+          if (isC4Flame(target)) continue;
           if (target?.type === 'fire') {
             if (this.tryC4Move(x, y, targetX, y, world)) return;
             continue;
@@ -860,8 +986,6 @@ export class Fire extends FireCategory {
       }
     }
 
-    const neighbors = [[0, -1], [1, 0], [0, 1], [-1, 0]];
-
     if (this.blastWave) {
       const { dx, dy } = this.blastWave;
       if (this.tryC4Move(x, y, x + dx, y + dy, world)) {
@@ -871,8 +995,7 @@ export class Fire extends FireCategory {
       }
       if (this.source === 'c4' && dy === -1) {
         const direction = this.blastDriftDirection ?? (world.random() < 0.5 ? -1 : 1);
-        const detours = [[direction, -1], [-direction, -1], [direction, 0], [-direction, 0]];
-        for (const [driftX, driftY] of detours) {
+        for (const [driftX, driftY] of C4_DETOURS[direction]) {
           if (!this.tryC4Move(x, y, x + driftX, y + driftY, world)) continue;
           this.blastDriftDirection = direction;
           this.blastWave.steps--;
@@ -883,15 +1006,17 @@ export class Fire extends FireCategory {
       this.blastWave = null;
     }
 
-    for (const [dx, dy] of neighbors) {
-      const waterX = x + dx;
-      const waterY = y + dy;
-      const water = world.get(waterX, waterY);
-      if (!water?.extinguishing || this.source === 'c4') continue;
+    if (this.source !== 'c4') {
+      for (const [dx, dy] of FUEL_NEIGHBORS) {
+        const waterX = x + dx;
+        const waterY = y + dy;
+        const water = world.get(waterX, waterY);
+        if (!water?.extinguishing) continue;
 
-      if (water.chill === 0) world.set(waterX, waterY, new Steam());
-      world.set(x, y, null);
-      return;
+        if (water.chill === 0) world.set(waterX, waterY, new Steam());
+        world.set(x, y, null);
+        return;
+      }
     }
 
     const shouldMove = igniteNearbyFuel(this.source, x, y, world);
@@ -902,11 +1027,11 @@ export class Fire extends FireCategory {
 }
 
 export function updateAcidContact(x, y, world) {
-  for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+  for (const [dx, dy] of FUEL_NEIGHBORS) {
     const targetX = x + dx;
     const targetY = y + dy;
     const target = world.get(targetX, targetY);
-    if (!target || !Number.isFinite(target.acidResistance)) continue;
+    if (!target || target.type === 'acid' || !Number.isFinite(target.acidResistance)) continue;
     if (target.lastAcidTick === world.tick) continue;
 
     target.lastAcidTick = world.tick;

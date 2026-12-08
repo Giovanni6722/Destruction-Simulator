@@ -17,6 +17,25 @@ function updateBlastMotion(pixel, x, y, world) {
   return true;
 }
 
+function isResting(pixel, x, ty, rising, world) {
+  const { width, height, cells } = world.grid;
+  if (ty < 0 || ty >= height) return true;
+  const row = ty * width;
+  return (x === 0 || blocks(pixel, cells[row + x - 1], rising))
+    && (x + 1 >= width || blocks(pixel, cells[row + x + 1], rising));
+}
+
+function isBlocked(pixel, x, ty, rising, world) {
+  const { width, height, cells } = world.grid;
+  return ty < 0 || ty >= height || blocks(pixel, cells[ty * width + x], rising);
+}
+
+function blocks(pixel, other, rising) {
+  if (other === null) return false;
+  if (!pixel.blastMotion && (rising ? other.density <= pixel.density : other.density >= pixel.density)) return true;
+  return !pixel.canDisplace(other, rising);
+}
+
 /** Falls straight down; if blocked, slides diagonally down so it piles up. */
 export class Powder extends Pixel {
   static windSusceptibility = 0.6;
@@ -27,7 +46,8 @@ export class Powder extends Pixel {
     if (blown) [x, y] = blown; // then falls (or rises) on from where the wind left it
     const gravity = this.constructor.gravityDirection ?? 1;
     if (gravity === 0) return;
-    if (world.tryMove(x, y, x, y + gravity)) return;
+    if (!isBlocked(this, x, y + gravity, gravity < 0, world) && world.tryMove(x, y, x, y + gravity)) return;
+    if (!blown && isResting(this, x, y + gravity, gravity < 0, world)) return;
     // Pick a random diagonal first so piles grow symmetrically.
     const dir = world.random() < 0.5 ? -1 : 1;
     if (world.tryMove(x, y, x + dir, y + gravity)) return;
@@ -44,7 +64,8 @@ export class Liquid extends Pixel {
     const blown = world.blow(x, y); // null almost always, so no array is built for unblown pixels
     if (blown) [x, y] = blown; // then falls (or rises) on from where the wind left it
     const gravity = this.constructor.gravityDirection ?? 1;
-    if (gravity !== 0 && world.tryMove(x, y, x, y + gravity)) return;
+    if (gravity !== 0 && !isBlocked(this, x, y + gravity, gravity < 0, world) && world.tryMove(x, y, x, y + gravity)) return;
+    if (!blown && (gravity === 0 || isResting(this, x, y + gravity, gravity < 0, world)) && isResting(this, x, y, false, world)) return;
     const dir = world.random() < 0.5 ? -1 : 1;
     if (gravity !== 0 && world.tryMove(x, y, x + dir, y + gravity)) return;
     if (gravity !== 0 && world.tryMove(x, y, x - dir, y + gravity)) return;
