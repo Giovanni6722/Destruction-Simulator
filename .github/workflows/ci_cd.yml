@@ -154,6 +154,47 @@ jobs:
         if: always() && steps.changes.outputs.run == 'true'
         run: if [ -f evals/results/latest.md ]; then cat evals/results/latest.md >> "$GITHUB_STEP_SUMMARY"; fi
 
+  benchmark:
+    name: Benchmark
+    needs: test
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    env:
+      BASE_REF: ${{ github.base_ref }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Benchmark this PR
+        working-directory: simulation
+        run: npm run bench | tee /tmp/pr.txt
+
+      - name: Benchmark main on the same runner
+        run: |
+          git fetch --depth=1 origin "$BASE_REF"
+          git worktree add /tmp/base FETCH_HEAD
+          if [ -f /tmp/base/simulation/bench/bench.js ]; then
+            (cd /tmp/base/simulation && npm run bench) | tee /tmp/base.txt
+          else
+            echo "main has no benchmark yet" > /tmp/base.txt
+          fi
+
+      - name: Show results on the run page
+        if: always()
+        run: |
+          {
+            echo "## Benchmark: Huge canvas, ms per frame (budget 16.7)"
+            echo "### This PR"; echo '```'; cat /tmp/pr.txt; echo '```'
+            echo "### $BASE_REF"; echo '```'; cat /tmp/base.txt; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   deploy:
     name: Deploy
     needs: test
