@@ -1,4 +1,5 @@
 import json
+
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
@@ -43,6 +44,16 @@ def parse_json(request):
     return data, None
 
 
+def get_string(data, key, default=""):
+    """Return a stripped string value without crashing on other JSON types."""
+    value = data.get(key, default)
+
+    if not isinstance(value, str):
+        return ""
+
+    return value.strip()
+
+
 def validate_username(username):
     MaxLengthValidator(USERNAME_MAX_LENGTH)(username)
     UnicodeUsernameValidator()(username)
@@ -65,9 +76,12 @@ def register(request):
     if error_response:
         return error_response
 
-    username = data.get("username", "").strip()
-    email = data.get("email", "").strip().lower()
+    username = get_string(data, "username")
+    email = get_string(data, "email").lower()
     password = data.get("password", "")
+
+    if not isinstance(password, str):
+        password = ""
 
     if not username or not email or not password:
         return JsonResponse(
@@ -111,8 +125,11 @@ def user_login(request):
     if error_response:
         return error_response
 
-    username = data.get("username", "").strip()
+    username = get_string(data, "username")
     password = data.get("password", "")
+
+    if not isinstance(password, str):
+        password = ""
 
     if not username or not password:
         return JsonResponse(
@@ -178,8 +195,8 @@ def update_profile(request):
     if error_response:
         return error_response
 
-    username = data.get("username", user["username"]).strip()
-    email = data.get("email", user["email"]).strip().lower()
+    username = get_string(data, "username", user["username"])
+    email = get_string(data, "email", user["email"]).lower()
 
     if not username or not email:
         return JsonResponse(
@@ -217,7 +234,7 @@ def forgot_username(request):
     if error_response:
         return error_response
 
-    email = data.get("email", "").strip().lower()
+    email = get_string(data, "email").lower()
 
     try:
         validate_email(email)
@@ -247,7 +264,7 @@ def forgot_password(request):
     if error_response:
         return error_response
 
-    email = data.get("email", "").strip().lower()
+    email = get_string(data, "email").lower()
 
     try:
         validate_email(email)
@@ -284,8 +301,11 @@ def reset_password(request):
     if error_response:
         return error_response
 
-    token = data.get("token", "").strip()
+    token = get_string(data, "token")
     password = data.get("password", "")
+
+    if not isinstance(password, str):
+        password = ""
 
     if not token or not password:
         return JsonResponse(
@@ -293,7 +313,6 @@ def reset_password(request):
             status=400,
         )
 
-    # Check the token before validating the password.
     account = users.get_password_reset_user(token)
 
     if account is None:
