@@ -74,7 +74,6 @@ export function defineCustom({
       this.growthWater = 0;
     }
 
-    get heatable() { return this.constructor.heatable; }
     get isHot() { return this.heatable && metalIsHot.call(this); }
     get growthDirection() { return this.constructor.growthDirection; }
     get waterRequired() { return this.constructor.waterRequired; }

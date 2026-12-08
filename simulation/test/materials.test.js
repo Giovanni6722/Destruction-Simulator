@@ -1124,3 +1124,44 @@ for (const seed of [1, 2, 3]) {
     }
   });
 }
+
+test('lava melts sand resting on it into glass', () => {
+  const world = worldFromRows(['s', 'l', '#']);
+  stepN(world, Sand.meltTicks);
+  assert.equal(world.get(0, 0).type, 'glass');
+});
+
+test('lava heats the air around it', () => {
+  const world = worldFromRows(['.', 'l', '#']);
+  stepN(world, 5);
+  assert.ok(world.heat.get(0, 0) > 0);
+});
+
+for (const [name, rows] of [
+  ['water', ['w#', '#.']],
+  ['oil', ['o#', '#.']],
+  ['sand', ['s#', '#.']],
+  ['steam', ['#.', 'v#']],
+]) {
+  test(`${name} can't squeeze diagonally between two solid cells that only touch at the corners`, () => {
+    const world = worldFromRows(rows);
+    stepN(world, 20);
+    assert.deepEqual(rowsFromWorld(world), rows);
+  });
+}
+
+test('a canvas full of C4 burns completely, deep cells included', () => {
+  const world = worldFromRows(Array(40).fill('C'.repeat(60)));
+  world.get(30, 20).detonate(world, 30, 20);
+  assert.ok(world.grid.cells.every((pixel) => pixel?.type === 'fire'));
+});
+
+test('sand around a thick C4 block is thrown at the edge and burned deep inside the blast', () => {
+  const rows = Array(60).fill('s'.repeat(80));
+  for (let y = 20; y < 40; y++) rows[y] = 's'.repeat(20) + 'C'.repeat(40) + 's'.repeat(20);
+  const world = worldFromRows(rows);
+  world.get(40, 30).detonate(world, 40, 30);
+  assert.equal(world.get(40, 30).type, 'fire');
+  assert.equal(world.get(16, 30).type, 'fire');
+  assert.ok(world.grid.cells.some((pixel) => pixel?.type === 'sand' && pixel.blastMotion));
+});

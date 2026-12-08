@@ -1,11 +1,21 @@
 const BACKGROUND = '#0b0d12';
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-const mix = (a, b, t) => a.map((value, i) => Math.round(value + (b[i] - value) * t));
+const mix = (a, b, t) => [
+  Math.round(a[0] + (b[0] - a[0]) * t),
+  Math.round(a[1] + (b[1] - a[1]) * t),
+  Math.round(a[2] + (b[2] - a[2]) * t),
+];
 
 // Flame gradient from the hot base to the cooling tips: yellow, gold, orange, red, dark red.
 const FLAME = ['#ffe34d', '#ffb627', '#ff7a1a', '#ec3d17', '#a81b0e'].map(rgb);
 const EMBER = rgb('#ff7a1a'); // the glow fire casts on the empty cells around it
 const GLOW_RADIUS = 2;
+const GLOW_SIDE = 2 * GLOW_RADIUS + 1;
+const GLOW_STRENGTH = Float64Array.from({ length: GLOW_SIDE * GLOW_SIDE }, (_, k) => {
+  const dx = (k % GLOW_SIDE) - GLOW_RADIUS;
+  const dy = Math.floor(k / GLOW_SIDE) - GLOW_RADIUS;
+  return 1 - Math.hypot(dx, dy) / (GLOW_RADIUS + 1);
+});
 const HEAT_HAZE = rgb('#d9461c'); // hot air (near fire, hot metal or molten glass, or inside an oven) glows faintly
 const HAZE_MIN = 30; // air cooler than this isn't tinted
 const HAZE_FULL = 350; // air this hot gets the full tint
@@ -62,7 +72,10 @@ export function gradient(stops, t) {
   return mix(stops[i], stops[i + 1], position - i);
 }
 
-const typeAt = (world, x, y) => world.get(x, y)?.type;
+const typeAt = (world, x, y) => {
+  const { width, height, cells } = world.grid;
+  return x < 0 || y < 0 || x >= width || y >= height ? undefined : cells[y * width + x]?.type;
+};
 
 /**
  * Fire is hottest (yellow) low in a flame and while fresh, and coolest (red) at the tips and as it
@@ -71,8 +84,9 @@ const typeAt = (world, x, y) => world.get(x, y)?.type;
 export function fireColor(world, x, y, pixel, flicker) {
   // Fire or fuel in the 3 cells under this one. Rising fire leaves gaps, so a gap doesn't stop the count.
   let depth = 0;
-  for (let dy = 1; dy <= 3; dy++) {
-    const below = world.get(x, y + dy);
+  const { width, height, cells } = world.grid;
+  for (let dy = 1; dy <= 3 && y + dy < height; dy++) {
+    const below = cells[(y + dy) * width + x];
     if (below?.type === 'fire' || below?.flammable) depth++;
   }
   const tip = typeAt(world, x, y - 1) !== 'fire' && typeAt(world, x, y - 2) !== 'fire';
@@ -83,39 +97,51 @@ export function fireColor(world, x, y, pixel, flicker) {
 
 /** Plants are drawn as twisted vines: a dark outline down wide stems, leaves dotted along the edges. */
 export function vineColor(world, x, y, seed) {
-  const isPlant = (dx, dy) => typeAt(world, x + dx, y + dy) === 'plant';
+  const { width, height, cells } = world.grid;
+  const plantAt = (cx, cy) => cx >= 0 && cy >= 0 && cx < width && cy < height && cells[cy * width + cx]?.type === 'plant';
+  const l1 = plantAt(x - 1, y);
+  const r1 = plantAt(x + 1, y);
+  const u1 = plantAt(x, y - 1);
+  const d1 = plantAt(x, y + 1);
+  const edge = !l1 || !r1 || !u1 || !d1;
+  if (edge && seed < LEAF_CHANCE) return seed < LEAF_CHANCE / 3 ? VINE.leafVein : VINE.leaf;
   // An edge of a stem at least 3 cells thick along this direction (dx, dy) gets the outline,
   // so thin vines keep their strand colors.
-  const thickEdge = (dx, dy) => (!isPlant(-dx, -dy) && isPlant(dx, dy) && isPlant(2 * dx, 2 * dy))
-    || (!isPlant(dx, dy) && isPlant(-dx, -dy) && isPlant(-2 * dx, -2 * dy));
-  const edge = !isPlant(-1, 0) || !isPlant(1, 0) || !isPlant(0, -1) || !isPlant(0, 1);
-  if (edge && seed < LEAF_CHANCE) return seed < LEAF_CHANCE / 3 ? VINE.leafVein : VINE.leaf;
-  if (thickEdge(1, 0) || thickEdge(0, 1)) return VINE.outline;
+  if ((!l1 && r1 && plantAt(x + 2, y)) || (!r1 && l1 && plantAt(x - 2, y))) return VINE.outline;
+  if ((!u1 && d1 && plantAt(x, y + 2)) || (!d1 && u1 && plantAt(x, y - 2))) return VINE.outline;
   // Diagonal bands make the strands look twisted around each other.
   return VINE.strands[(x + y) & 3];
+}
+
+const WATER_SHADES = Array.from({ length: 4 * SEA_DEPTH + 1 }, (_, blend) => {
+  const base = gradient(SEA, blend / 4 / SEA_DEPTH);
+  return [base, mix(base, WAVE, 0.4), mix(base, SEA[2], 0.45), mix(base, SEA[4], 0.35)];
+});
+
+function waterDepth(world, column, y, depths) {
+  if (depths) return depths[y * world.width + column];
+  let depth = 0;
+  while (depth < SEA_DEPTH && typeAt(world, column, y - depth - 1) === 'water') depth++;
+  return depth;
 }
 
 /**
  * Water is aqua at the surface and darkens to navy with depth, crossed by light wave streaks
  * that drift sideways over time (frame).
  */
-export function waterColor(world, x, y, frame) {
-  const depthAt = (column) => { // water cells stacked above (column, y)
-    let depth = 0;
-    while (depth < SEA_DEPTH && typeAt(world, column, y - depth - 1) === 'water') depth++;
-    return depth;
-  };
-  const depth = depthAt(x);
+export function waterColor(world, x, y, frame, depths = null) {
+  const depth = waterDepth(world, x, y, depths);
   if (depth === 0) return SEA[0]; // the surface line
   // Blend with the neighboring columns so an uneven surface doesn't leave vertical stripes.
-  const side = (dx) => (typeAt(world, x + dx, y) === 'water' ? depthAt(x + dx) : depth);
-  const base = gradient(SEA, (side(-1) + 2 * depth + side(1)) / 4 / SEA_DEPTH);
+  const left = typeAt(world, x - 1, y) === 'water' ? waterDepth(world, x - 1, y, depths) : depth;
+  const right = typeAt(world, x + 1, y) === 'water' ? waterDepth(world, x + 1, y, depths) : depth;
+  const shades = WATER_SHADES[left + 2 * depth + right];
   // Two slow waves crossing give long, uneven streaks like the swell in pixel-art seas.
   const swell = Math.sin(x * 0.17 + y * 1.3 + frame * 0.05) + Math.sin(x * 0.07 - y * 0.8 - frame * 0.03);
-  if (swell > 1.15) return mix(base, WAVE, 0.4);
-  if (swell > 0.55) return mix(base, SEA[2], 0.45); // a softer band around each streak
-  if (swell < -1.3) return mix(base, SEA[4], 0.35);
-  return base;
+  if (swell > 1.15) return shades[1];
+  if (swell > 0.55) return shades[2]; // a softer band around each streak
+  if (swell < -1.3) return shades[3];
+  return shades[0];
 }
 
 /**
@@ -180,53 +206,64 @@ export function createRenderer(ctx, width, height, random = Math.random) {
     return colors.get(pixel.color);
   };
   // A fixed random number per pixel: picks which vine cells are leaves and offsets each flame's flicker.
-  const seeds = new WeakMap();
-  const seedOf = (pixel) => {
-    if (!seeds.has(pixel)) seeds.set(pixel, random());
-    return seeds.get(pixel);
-  };
-  const sandLooks = new WeakMap(); // each sand grain's dry color, fixed when it is first drawn
+  const seedOf = (pixel) => (pixel.renderSeed ??= random());
   const glow = new Float32Array(width * height);
+  const waterDepths = new Uint8Array(width * height);
 
   return (world) => {
     // Waves, flicker and glow follow the simulation clock, so they freeze while paused and keep pace with the speed.
     const frame = world.tick;
     const cells = world.grid.cells;
+    let fires = 0;
+    let empties = 0;
+    for (let i = 0; i < cells.length; i++) {
+      const pixel = cells[i];
+      if (pixel === null) empties++;
+      else if (pixel.type === 'fire') fires++;
+    }
     glow.fill(0);
-    cells.forEach((pixel, i) => {
-      if (pixel?.type !== 'fire') return;
+    const fromFires = fires <= empties;
+    for (let i = 0; i < cells.length; i++) {
+      const pixel = cells[i];
+      if (fromFires ? pixel?.type !== 'fire' : pixel !== null) continue;
       const x = i % width;
       const y = (i - x) / width;
-      for (let dy = -GLOW_RADIUS; dy <= GLOW_RADIUS; dy++) {
-        for (let dx = -GLOW_RADIUS; dx <= GLOW_RADIUS; dx++) {
-          const gx = x + dx;
-          const gy = y + dy;
-          if (gx < 0 || gy < 0 || gx >= width || gy >= height) continue;
-          const j = gy * width + gx;
-          glow[j] = Math.max(glow[j], 1 - Math.hypot(dx, dy) / (GLOW_RADIUS + 1));
-        }
+      for (let k = 0; k < GLOW_STRENGTH.length; k++) {
+        const gx = x + (k % GLOW_SIDE) - GLOW_RADIUS;
+        const gy = y + Math.floor(k / GLOW_SIDE) - GLOW_RADIUS;
+        if (gx < 0 || gy < 0 || gx >= width || gy >= height) continue;
+        const j = gy * width + gx;
+        if (fromFires) glow[j] = Math.max(glow[j], GLOW_STRENGTH[k]);
+        else if (cells[j]?.type === 'fire') glow[i] = Math.max(glow[i], GLOW_STRENGTH[k]);
       }
-    });
+    }
+
+    for (let i = width; i < cells.length; i++) {
+      waterDepths[i] = cells[i - width]?.type === 'water' ? Math.min(SEA_DEPTH, waterDepths[i - width] + 1) : 0;
+    }
 
     const pulse = 0.25 + 0.08 * Math.sin(frame * 0.2);
-    cells.forEach((pixel, i) => {
+    const data = image.data;
+    for (let i = 0; i < cells.length; i++) {
+      const pixel = cells[i];
       const x = i % width;
       const y = (i - x) / width;
       let color = background;
-      if (pixel?.type === 'fire') {
+      const type = pixel?.type;
+      if (type === 'fire') {
         const flicker = 0.5 + 0.5 * Math.sin(frame * 0.35 + seedOf(pixel) * Math.PI * 2);
         color = fireColor(world, x, y, pixel, flicker);
-      } else if (pixel?.type === 'sand') {
+      } else if (type === 'sand') {
         // A grain keeps the ripple color of where it was first drawn, so the texture doesn't shift as it falls.
-        if (!sandLooks.has(pixel)) sandLooks.set(pixel, sandRipple(x, y, seedOf(pixel)));
-        color = sandColor(world, x, y, seedOf(pixel), sandLooks.get(pixel));
-      } else if (pixel?.type === 'stone') {
+        pixel.sandLook ??= sandRipple(x, y, seedOf(pixel));
+        color = sandColor(world, x, y, pixel.renderSeed, pixel.sandLook);
+      } else if (type === 'stone') {
         color = stoneColor(x, y);
-      } else if (pixel?.type === 'water') {
-        color = waterColor(world, x, y, frame);
-      } else if (pixel?.type === 'plant') {
+      } else if (type === 'water') {
+        color = waterColor(world, x, y, frame, waterDepths);
+      } else if (type === 'plant') {
         color = vineColor(world, x, y, seedOf(pixel));
-      } else if (pixel?.type === 'glass' && !pixel.isMolten) {
+      } else if (type === 'glass' && !pixel.isMolten) {
         color = glassColor(world, x, y);
       } else if (pixel) {
         color = colorOf(pixel);
@@ -236,8 +273,12 @@ export function createRenderer(ctx, width, height, random = Math.random) {
         if (haze > 0) color = mix(background, HEAT_HAZE, haze);
         if (glow[i] > 0) color = mix(color, EMBER, glow[i] * pulse);
       }
-      image.data.set([color[0], color[1], color[2], 255], i * 4);
-    });
+      const o = i * 4;
+      data[o] = color[0];
+      data[o + 1] = color[1];
+      data[o + 2] = color[2];
+      data[o + 3] = 255;
+    }
     ctx.putImageData(image, 0, 0);
   };
 }

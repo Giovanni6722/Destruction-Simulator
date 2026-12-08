@@ -8,7 +8,9 @@ export class World {
     this.grid = new Grid(width, height);
     this.tick = 0;
     this.random = createRandom(seed);
-    this.plantComponents = new Map();
+    this.plantStamp = new Int32Array(width * height).fill(-1);
+    this.plantComponentId = new Int32Array(width * height);
+    this.plantComponentList = [];
     this.heat = new HeatField(width, height);
     this.wind = new WindField(width, height);
     // Set by tryMove when it displaces a pixel that hasn't updated this tick.
@@ -25,71 +27,25 @@ export class World {
   /** Advances the whole world by one tick. */
   step() {
     this.tick++;
-    this.plantComponents.clear();
+    this.plantComponentList = [];
     this.metalHeatSnapshot = new Map();
-    for (let y = 0; y < this.height; y++) {
-      for (let x = 0; x < this.width; x++) {
-        const pixel = this.get(x, y);
-        if (pixel?.heatable) {
-          this.metalHeatSnapshot.set(`${x},${y}`, {
-            heatLevel: pixel.heatLevel,
-            heatSourceDistance: pixel.heatSourceDistance,
-            heatSourceTick: pixel.heatSourceTick,
-            activeHeatDistance: 0,
-            coolingDepth: 0,
-          });
-        }
-      }
+    const { cells, width } = this.grid;
+    const metal = [];
+    for (let i = 0; i < cells.length; i++) {
+      const pixel = cells[i];
+      if (pixel === null || !pixel.heatable) continue;
+      const x = i % width;
+      const y = (i - x) / width;
+      metal.push(x, y);
+      this.metalHeatSnapshot.set(`${x},${y}`, {
+        heatLevel: pixel.heatLevel,
+        heatSourceDistance: pixel.heatSourceDistance,
+        heatSourceTick: pixel.heatSourceTick,
+        activeHeatDistance: 0,
+        coolingDepth: 0,
+      });
     }
-    const coolingQueue = [];
-    for (let y = 0; y < this.height; y++) {
-      for (let x = 0; x < this.width; x++) {
-        const snapshot = this.metalHeatSnapshot.get(`${x},${y}`);
-        if (!snapshot) continue;
-        const exposed = [[0, -1], [1, 0], [0, 1], [-1, 0]]
-          .some(([dx, dy]) => !this.get(x + dx, y + dy)?.heatable);
-        if (exposed) {
-          snapshot.coolingDepth = 1;
-          coolingQueue.push([x, y, 1]);
-        }
-      }
-    }
-    for (let queueIndex = 0; queueIndex < coolingQueue.length; queueIndex++) {
-      const [x, y, distance] = coolingQueue[queueIndex];
-      for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
-        const neighborX = x + dx;
-        const neighborY = y + dy;
-        const snapshot = this.metalHeatSnapshot.get(`${neighborX},${neighborY}`);
-        if (!snapshot || snapshot.coolingDepth !== 0) continue;
-        snapshot.coolingDepth = distance + 1;
-        coolingQueue.push([neighborX, neighborY, distance + 1]);
-      }
-    }
-    const metalQueue = [];
-    for (let y = 0; y < this.height; y++) {
-      for (let x = 0; x < this.width; x++) {
-        if (this.get(x, y)?.type !== 'fire' && this.get(x, y)?.type !== 'lava') continue;
-        for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
-          const metalX = x + dx;
-          const metalY = y + dy;
-          const snapshot = this.metalHeatSnapshot.get(`${metalX},${metalY}`);
-          if (!snapshot) continue;
-          snapshot.activeHeatDistance = 1;
-          metalQueue.push([metalX, metalY, 1]);
-        }
-      }
-    }
-    for (let queueIndex = 0; queueIndex < metalQueue.length; queueIndex++) {
-      const [x, y, distance] = metalQueue[queueIndex];
-      for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
-        const neighborX = x + dx;
-        const neighborY = y + dy;
-        const snapshot = this.metalHeatSnapshot.get(`${neighborX},${neighborY}`);
-        if (!snapshot || snapshot.activeHeatDistance !== 0) continue;
-        snapshot.activeHeatDistance = distance + 1;
-        metalQueue.push([neighborX, neighborY, distance + 1]);
-      }
-    }
+    if (metal.length > 0) this.spreadMetalHeat(metal);
     this.heat.step(this.grid);
     do {
       this.displacedPending = false;
@@ -97,6 +53,43 @@ export class World {
     } while (this.displacedPending);
     // Faded after the scan, so a push added between ticks acts at full strength first.
     this.wind.step();
+  }
+
+  spreadMetalHeat(metal) {
+    const NEIGHBORS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+    const coolingQueue = [];
+    const metalQueue = [];
+    for (let m = 0; m < metal.length; m += 2) {
+      const x = metal[m];
+      const y = metal[m + 1];
+      const snapshot = this.metalHeatSnapshot.get(`${x},${y}`);
+      let exposed = false;
+      let touchesFire = false;
+      for (const [dx, dy] of NEIGHBORS) {
+        const neighbor = this.get(x + dx, y + dy);
+        if (!neighbor?.heatable) exposed = true;
+        if (neighbor?.type === 'fire' || neighbor?.type === 'lava') touchesFire = true;
+      }
+      if (exposed) {
+        snapshot.coolingDepth = 1;
+        coolingQueue.push([x, y, 1]);
+      }
+      if (touchesFire) {
+        snapshot.activeHeatDistance = 1;
+        metalQueue.push([x, y, 1]);
+      }
+    }
+    for (const [queue, field] of [[coolingQueue, 'coolingDepth'], [metalQueue, 'activeHeatDistance']]) {
+      for (let queueIndex = 0; queueIndex < queue.length; queueIndex++) {
+        const [x, y, distance] = queue[queueIndex];
+        for (const [dx, dy] of NEIGHBORS) {
+          const snapshot = this.metalHeatSnapshot.get(`${x + dx},${y + dy}`);
+          if (!snapshot || snapshot[field] !== 0) continue;
+          snapshot[field] = distance + 1;
+          queue.push([x + dx, y + dy, distance + 1]);
+        }
+      }
+    }
   }
 
   /** Updates, bottom row first, every pixel that hasn't updated this tick. */
@@ -129,6 +122,7 @@ export class World {
     if (!pixel || pixel.isStatic) return false;
     const other = this.grid.get(tx, ty);
     if (!pixel.canDisplace(other, ty < y)) return false;
+    if (tx !== x && ty !== y && this.grid.get(tx, y)?.isStatic && this.grid.get(x, ty)?.isStatic) return false;
     if (other && other.lastUpdatedTick !== this.tick) this.displacedPending = true;
     this.grid.swap(x, y, tx, ty);
     this.heat.swap(x, y, tx, ty); // a pixel carries its temperature with it
