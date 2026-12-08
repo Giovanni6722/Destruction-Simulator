@@ -6,7 +6,7 @@ import { createRenderer } from './renderer.js';
 
 const $ = (id) => document.getElementById(id);
 
-async function api(path, body) {
+export async function api(path, body) {
   const options = { credentials: 'same-origin', headers: {} };
   if (body) {
     // Django wants a CSRF token on every POST; login rotates it, so fetch a fresh one each time.
@@ -163,7 +163,7 @@ export function setupGallery(current, createPixel, beforeLoad = () => {}, postSi
       message(`Loaded "${creation.title}" from a shared link`, 'ok', 'link-message');
     })
     .catch(() => message('That shared build could not be found.', 'bad', 'link-message'));
-  return { shared };
+  return { shared, load };
 }
 
 function buildCard(creation, load, createPixel, dialog) {

@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { afterEach, test } from 'node:test';
+import { createPixel } from '../../simulation/src/materials/index.js';
+import { setupFriendView } from '../src/friend-view.js';
+
+// A fake page and a fake server, like gallery.test.js (the frontend has no npm packages).
+function fakeElement() {
+  return {
+    hidden: false, disabled: false, textContent: '', className: '', value: '', children: [], open: true,
+    append(...children) { this.children.push(...children); },
+    replaceChildren(...children) { this.children = children; },
+    close() { this.open = false; },
+    getContext() {
+      return { createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData() {} };
+    },
+  };
+}
+
+const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
+const build = (id, moderation_status = 'approved') => ({
+  id, title: `Build ${id}`, created_at: '2026-12-01T00:00:00Z', moderation_status,
+  simulation_data: { version: 1, width: 2, height: 2, cells: ['sand', null, null, 'water'] },
+});
+const text = (id, sender_id, content) => ({ id, sender_id, message_type: 'text', content, created_at: '2026-12-02T00:00:00Z' });
+const shared = (id, sender_id, creation_id) => ({ id, sender_id, message_type: 'creation', creation_id, created_at: '2026-12-02T00:00:00Z' });
+const MICHAEL = { id: 'michael-id', username: 'Michael' };
+
+const realTimers = { setInterval, clearInterval };
+
+function setup({ messages = [], sendError } = {}) {
+  const page = {};
+  const sent = [];
+  const loaded = [];
+  const timers = [];
+  globalThis.document = { getElementById: (id) => (page[id] ??= fakeElement()), createElement: fakeElement };
+  globalThis.setInterval = (run) => timers.push(run);
+  globalThis.clearInterval = (id) => { if (id) timers[id - 1] = null; };
+  globalThis.fetch = async (path, options = {}) => {
+    if (path === '/api/accounts/csrf/') return json(200, { csrfToken: 'token' });
+    if (path === '/api/friends/messages/michael-id/') return json(200, { messages });
+    if (path === '/api/creations/mine/') return json(200, { creations: [build('lake'), build('waiting', 'pending')] });
+    const saved = path.match(/^\/api\/creations\/(castle|lake)\/$/)?.[1];
+    if (saved) return json(200, build(saved));
+    if (path.startsWith('/api/creations/')) return json(404, { error: 'Creation not found.' });
+    const body = JSON.parse(options.body);
+    sent.push([path, body]);
+    if (sendError) return json(400, { error: sendError });
+    messages.push(body.creation_id ? shared('new', 'me', body.creation_id) : text('new', 'me', body.content));
+    return json(201, {});
+  };
+  const view = setupFriendView((data) => loaded.push(data), createPixel);
+  return {
+    page,
+    sent,
+    loaded,
+    timers,
+    messages,
+    view,
+    list: (id) => page[id].children,
+    words: (id) => page[id].children.map((item) => item.textContent),
+    submit: (content) => {
+      page['friend-chat-input'].value = content;
+      return page['friend-chat-form'].onsubmit({ preventDefault() {} });
+    },
+  };
+}
+
+afterEach(() => {
+  delete globalThis.document;
+  delete globalThis.fetch;
+  Object.assign(globalThis, realTimers);
+});
+
+test('the chat shows text messages and marks which ones are yours', async () => {
+  const page = setup({ messages: [text('1', 'michael-id', 'hi'), text('2', 'me', 'hey'), shared('3', 'me', 'castle')] });
+  await page.view.show(MICHAEL);
+  assert.deepEqual(page.words('friend-chat'), ['hi', 'hey']);
+  assert.deepEqual(page.list('friend-chat').map((item) => item.className), ['', 'mine']);
+  assert.equal(page.page['friend-view'].hidden, false);
+});
+
+test('a shared build shows who sent it, and Load puts it on the canvas', async () => {
+  const page = setup({ messages: [shared('1', 'michael-id', 'castle'), shared('2', 'michael-id', 'deleted')] });
+  await page.view.show(MICHAEL);
+  assert.equal(page.list('friend-builds').length, 1, 'a build that can no longer be opened is left out');
+  const [thumb, title, note, load] = page.list('friend-builds')[0].children;
+  assert.equal(thumb.className, 'thumb');
+  assert.equal(title.textContent, 'Build castle');
+  assert.match(note.textContent, /^from Michael · /);
+  load.onclick();
+  assert.deepEqual(page.loaded, [build('castle').simulation_data]);
+  assert.equal(page.page['friends-dialog'].open, false);
+});
+
+test('only your approved builds can be sent, and sending one shares it', async () => {
+  const page = setup();
+  await page.view.show(MICHAEL);
+  assert.equal(page.list('friend-send').length, 1);
+  await page.list('friend-send')[0].children.at(-1).onclick();
+  assert.deepEqual(page.sent, [['/api/friends/messages/share/', { recipient_id: 'michael-id', creation_id: 'lake' }]]);
+  assert.equal(page.page['friends-message'].textContent, 'Sent "Build lake" to Michael.');
+});
+
+test('sending a message posts it, clears the box and shows it', async () => {
+  const page = setup();
+  await page.view.show(MICHAEL);
+  await page.submit('  hello  ');
+  assert.deepEqual(page.sent, [['/api/friends/messages/send/', { recipient_id: 'michael-id', content: 'hello' }]]);
+  assert.equal(page.page['friend-chat-input'].value, '');
+  assert.deepEqual(page.words('friend-chat'), ['hello']);
+  await page.submit('   ');
+  assert.equal(page.sent.length, 1, 'a blank message is not sent');
+});
+
+test('a message the server refuses stays in the box, with the reason', async () => {
+  const page = setup({ sendError: 'You can only message accepted friends.' });
+  await page.view.show(MICHAEL);
+  await page.submit('hello');
+  assert.equal(page.page['friend-chat-input'].value, 'hello');
+  assert.equal(page.page['friends-message'].textContent, 'You can only message accepted friends.');
+  assert.equal(page.page['friend-chat-send'].disabled, false);
+});
+
+test('new messages show up on the next check, and hiding stops the checks', async () => {
+  const page = setup();
+  await page.view.show(MICHAEL);
+  page.messages.push(text('1', 'michael-id', 'you there?'));
+  await page.timers[0]();
+  assert.deepEqual(page.words('friend-chat'), ['you there?']);
+  page.view.hide();
+  assert.deepEqual(page.timers, [null]);
+  assert.equal(page.page['friend-view'].hidden, true);
+});
