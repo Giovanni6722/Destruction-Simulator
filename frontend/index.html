@@ -65,6 +65,7 @@
               <button id="clear">Clear</button>
               <button id="post-build" class="gold">Post Build</button>
               <button id="browse-builds">Browse Builds</button>
+              <button id="show-friends">Friends</button>
               <button id="save-creation">Save Creation</button>
               <button id="my-creations">My Creations</button>
               <button id="save-picture" title="Download the canvas as a PNG">Save Picture</button>
@@ -189,6 +190,50 @@
         </table>
         <button type="button" data-close>Close</button>
       </div>
+    </dialog>
+    <dialog id="friends-dialog" class="panel" aria-labelledby="friends-heading">
+      <h2 id="friends-heading">Friends <span id="friends-who"></span></h2>
+      <p id="friends-message" class="message" role="status" aria-live="polite"></p>
+      <div id="friends-main" hidden>
+        <div class="friends-side">
+          <section class="panel">
+            <h2>Add a friend</h2>
+            <div class="stack">
+              <label for="friend-code">Your friend code</label>
+              <span class="row"><input id="friend-code" readonly /><button type="button" id="friend-copy">Copy</button></span>
+              <label for="friend-add-code">Their friend code</label>
+              <form id="friend-add" class="row"><input id="friend-add-code" placeholder="paste it here" autocomplete="off" required /><button type="submit" class="gold">Add</button></form>
+            </div>
+          </section>
+          <section class="panel">
+            <h2>Requests</h2>
+            <ul id="friend-requests" class="people"></ul>
+          </section>
+          <section class="panel">
+            <h2>Your friends</h2>
+            <ul id="friend-list" class="people"></ul>
+          </section>
+        </div>
+        <div id="friend-view" class="friends-view" hidden>
+          <span class="row spread"><strong id="friend-name"></strong><button type="button" id="friend-remove">Remove friend</button></span>
+          <section class="panel">
+            <h2>Shared builds</h2>
+            <ul id="friend-builds" class="cards"></ul>
+          </section>
+          <section class="panel">
+            <h2>Send one of your builds</h2>
+            <ul id="friend-send" class="cards small"></ul>
+          </section>
+          <section class="panel">
+            <h2>Messages</h2>
+            <div class="stack">
+              <ul id="friend-chat" class="chat"></ul>
+              <form id="friend-chat-form" class="row"><input id="friend-chat-input" maxlength="1000" autocomplete="off" aria-label="Message" /><button type="submit" id="friend-chat-send" class="gold">Send</button></form>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="friends-foot"><button type="button" data-close>Close</button></div>
     </dialog>
     <aside id="tutorial" class="panel" aria-labelledby="tutorial-heading" hidden>
       <h2 id="tutorial-heading">First time here? <span id="tutorial-step"></span></h2>

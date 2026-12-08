@@ -4,6 +4,7 @@ import { BLOW, ERASE, blowDrag, blowHold, brushOffsets, brushOutline, paintAt, p
 import { defineCustom } from './custom.js';
 import { createRenderer } from './renderer.js';
 import { setupGallery } from './gallery.js';
+import { setupFriends } from './friends.js';
 import { setupLocalCreations } from './localCreations.js';
 import { addHoverEffect } from './hover.js';
 import { shortcutFor } from './shortcuts.js';
@@ -171,11 +172,12 @@ applySize(size);
 
 // The gallery posts and fills whichever canvas is showing. Loading a build can be undone, and it opens on a
 // canvas of the build's own size.
-setupGallery(() => world, createPixel, (width, height) => {
+const { load } = setupGallery(() => world, createPixel, (width, height) => {
   pushUndo();
   const fit = SIZES.find((next) => next.width === width && next.height === height);
   if (fit && fit !== size) applySize(fit);
 }, SIZES[1]); // The server only saves Medium builds so far.
+setupFriends(load, createPixel); // loading a friend's build works like loading from the gallery
 
 // The local creations feature saves and loads builds in the browser's localStorage.
 setupLocalCreations(
