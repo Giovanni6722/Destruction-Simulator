@@ -13,6 +13,7 @@ test('each shortcut key maps to its action', () => {
   assert.equal(shortcutFor({ key: '[' }), 'smaller');
   assert.equal(shortcutFor({ key: ']' }), 'bigger');
   assert.equal(shortcutFor({ key: 'f' }), 'present');
+  assert.equal(shortcutFor({ key: 'H' }), 'blackhole');
   assert.equal(shortcutFor({ key: 'S' }), 'surprise');
   assert.equal(shortcutFor({ key: 'm' }), 'mute');
 });
