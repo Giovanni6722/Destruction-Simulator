@@ -26,6 +26,24 @@ RECOVERY_MESSAGE = (
     "If an account exists with that email address, "
     "instructions have been sent."
 )
+RECOVERY_RATE_LIMIT_MESSAGE = (
+    "Too many recovery requests. Please try again later."
+)
+
+
+def recovery_email_configuration_error():
+    if settings.EMAIL_BACKEND != (
+        "django.core.mail.backends.smtp.EmailBackend"
+    ):
+        return None
+
+    if settings.RESEND_API_KEY and settings.RESEND_FROM_EMAIL:
+        return None
+
+    return JsonResponse(
+        {"error": "Recovery email delivery is not configured."},
+        status=503,
+    )
 
 
 def parse_json(request):
@@ -241,6 +259,16 @@ def forgot_username(request):
     except ValidationError:
         return JsonResponse({"error": "Invalid email address."}, status=400)
 
+    config_error = recovery_email_configuration_error()
+    if config_error:
+        return config_error
+
+    if not users.allow_recovery_email(email):
+        return JsonResponse(
+            {"error": RECOVERY_RATE_LIMIT_MESSAGE},
+            status=429,
+        )
+
     user = users.get_by_email(email)
 
     if user:
@@ -270,6 +298,16 @@ def forgot_password(request):
         validate_email(email)
     except ValidationError:
         return JsonResponse({"error": "Invalid email address."}, status=400)
+
+    config_error = recovery_email_configuration_error()
+    if config_error:
+        return config_error
+
+    if not users.allow_recovery_email(email):
+        return JsonResponse(
+            {"error": RECOVERY_RATE_LIMIT_MESSAGE},
+            status=429,
+        )
 
     user = users.get_by_email(email)
 

@@ -9,6 +9,7 @@ from database.user_schema import user_schema
 _client = None
 _users = None
 _recovery_tokens = None
+_recovery_rate_limits = None
 
 
 def _prepare_users(db, apply_schema=True):
@@ -66,10 +67,26 @@ def recovery_tokens_collection():
     return _recovery_tokens
 
 
+def recovery_rate_limits_collection():
+    """Return the collection used to limit recovery email requests."""
+    global _recovery_rate_limits
+
+    if _recovery_rate_limits is None:
+        db = users_collection().database
+        _recovery_rate_limits = db["recovery_rate_limits"]
+        _recovery_rate_limits.create_index(
+            "expires_at",
+            expireAfterSeconds=0,
+        )
+
+    return _recovery_rate_limits
+
+
 def use_test_database(db):
     """Point the accounts app at a test database."""
-    global _client, _users, _recovery_tokens
+    global _client, _users, _recovery_tokens, _recovery_rate_limits
 
     _client = None
     _users = _prepare_users(db, apply_schema=False)
     _recovery_tokens = None
+    _recovery_rate_limits = None

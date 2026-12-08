@@ -39,7 +39,10 @@ SECURE_PROXY_SSL_HEADER = (
     "https"
 )
 
-GIT_COMMIT = os.environ.get("GIT_COMMIT", "unknown")
+GIT_COMMIT = (
+    os.environ.get("RENDER_GIT_COMMIT")
+    or os.environ.get("GIT_COMMIT", "local")
+)
 
 
 INSTALLED_APPS = [
@@ -142,8 +145,8 @@ STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
 STATICFILES_DIRS = [
-    BASE_DIR / "frontend",
-    BASE_DIR / "simulation" / "src",
+    ("frontend", BASE_DIR / "frontend"),
+    ("simulation/src", BASE_DIR / "simulation" / "src"),
 ]
 
 
@@ -159,9 +162,17 @@ STORAGES = {
 
 # Resend SMTP configuration
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
+RESEND_FROM_EMAIL = os.environ.get(
+    "RESEND_FROM_EMAIL",
+    os.environ.get("DEFAULT_FROM_EMAIL", ""),
+)
 
 if DEBUG:
     EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+    DEFAULT_FROM_EMAIL = os.environ.get(
+        "DEFAULT_FROM_EMAIL",
+        "noreply@destructionsimulator.local",
+    )
 else:
     EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
     EMAIL_HOST = "smtp.resend.com"
@@ -170,11 +181,7 @@ else:
     EMAIL_USE_TLS = False
     EMAIL_HOST_USER = "resend"
     EMAIL_HOST_PASSWORD = RESEND_API_KEY
-
-DEFAULT_FROM_EMAIL = os.environ.get(
-    "DEFAULT_FROM_EMAIL",
-    "onboarding@resend.dev"
-)
+    DEFAULT_FROM_EMAIL = RESEND_FROM_EMAIL
 
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

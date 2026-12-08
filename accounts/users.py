@@ -8,11 +8,19 @@ from bson import ObjectId
 from bson.errors import InvalidId
 from django.contrib.auth.hashers import check_password, make_password
 from django.middleware.csrf import rotate_token
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
-from .mongo import users_collection, recovery_tokens_collection
+from .mongo import (
+    users_collection,
+    recovery_tokens_collection,
+    recovery_rate_limits_collection,
+)
 
 SESSION_USER_KEY = "user_id"
 RESET_TOKEN_EXPIRY_MINUTES = 30
+RECOVERY_EMAIL_LIMIT_PER_HOUR = 3
+RECOVERY_EMAIL_WINDOW_SECONDS = 60 * 60
 
 
 def to_public(user):
@@ -77,6 +85,40 @@ def update_user(user, username, email):
     )
 
     return {**user, "username": username, "email": email}
+
+
+def allow_recovery_email(email):
+    """Allow at most three recovery emails per address in each hour."""
+    now = datetime.now(timezone.utc)
+    window_start = int(now.timestamp()) // RECOVERY_EMAIL_WINDOW_SECONDS
+    email_hash = hashlib.sha256(
+        email.lower().strip().encode()
+    ).hexdigest()
+    bucket_id = f"{window_start}:{email_hash}"
+    expires_at = datetime.fromtimestamp(
+        (window_start + 1) * RECOVERY_EMAIL_WINDOW_SECONDS,
+        timezone.utc,
+    )
+    collection = recovery_rate_limits_collection()
+
+    try:
+        record = collection.find_one_and_update(
+            {"_id": bucket_id},
+            {
+                "$inc": {"count": 1},
+                "$setOnInsert": {"expires_at": expires_at},
+            },
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+    except DuplicateKeyError:
+        record = collection.find_one_and_update(
+            {"_id": bucket_id},
+            {"$inc": {"count": 1}},
+            return_document=ReturnDocument.AFTER,
+        )
+
+    return record["count"] <= RECOVERY_EMAIL_LIMIT_PER_HOUR
 
 
 def create_password_reset_token(user):

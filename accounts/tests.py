@@ -359,6 +359,40 @@ class CsrfTokenTests(MongoTestCase):
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
 class PasswordResetTests(MongoTestCase):
 
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.smtp.EmailBackend",
+        RESEND_API_KEY="",
+        RESEND_FROM_EMAIL="",
+    )
+    def test_password_reset_requires_production_email_configuration(self):
+        response = self.client.post(
+            "/api/accounts/forgot-password/",
+            data=json.dumps({"email": "missing@example.com"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 503)
+
+    def test_password_reset_emails_are_rate_limited_per_address(self):
+        user = self.create_user("rateuser", "rate@example.com")
+
+        for _ in range(users.RECOVERY_EMAIL_LIMIT_PER_HOUR):
+            response = self.client.post(
+                "/api/accounts/forgot-password/",
+                data=json.dumps({"email": user["email"]}),
+                content_type="application/json",
+            )
+            self.assertEqual(response.status_code, 200)
+
+        response = self.client.post(
+            "/api/accounts/forgot-password/",
+            data=json.dumps({"email": user["email"]}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(len(mail.outbox), users.RECOVERY_EMAIL_LIMIT_PER_HOUR)
+
     def test_reset_email_link_resets_password(self):
         user = self.create_user("resetuser", "reset@example.com")
 
