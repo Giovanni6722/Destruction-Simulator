@@ -151,6 +151,15 @@ def create_password_reset_token(user):
     return raw_token
 
 
+def discard_password_reset_token(raw_token):
+    """Remove a reset token when its email could not be delivered."""
+    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+    recovery_tokens_collection().delete_one({
+        "token_hash": token_hash,
+        "purpose": "password_reset",
+    })
+
+
 def get_password_reset_user(raw_token):
     """Find the account associated with a valid, unexpired reset token."""
     token_hash = hashlib.sha256(raw_token.encode()).hexdigest()

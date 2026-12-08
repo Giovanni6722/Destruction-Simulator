@@ -1,4 +1,6 @@
 import json
+import smtplib
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import mongomock
@@ -7,7 +9,7 @@ from django.core import mail
 from django.test import SimpleTestCase, override_settings
 
 from . import users
-from .mongo import use_test_database
+from .mongo import recovery_tokens_collection, use_test_database
 
 
 class MongoTestCase(SimpleTestCase):
@@ -392,6 +394,34 @@ class PasswordResetTests(MongoTestCase):
 
         self.assertEqual(response.status_code, 429)
         self.assertEqual(len(mail.outbox), users.RECOVERY_EMAIL_LIMIT_PER_HOUR)
+
+    def test_smtp_failure_returns_json_and_invalidates_reset_token(self):
+        user = self.create_user("mailfail", "mailfail@example.com")
+
+        with patch(
+            "accounts.views.send_mail",
+            side_effect=smtplib.SMTPException("SMTP unavailable"),
+        ):
+            response = self.client.post(
+                "/api/accounts/forgot-password/",
+                data=json.dumps({"email": user["email"]}),
+                content_type="application/json",
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.json(),
+            {
+                "error": (
+                    "Recovery email delivery failed. "
+                    "Please try again later."
+                )
+            },
+        )
+        self.assertEqual(
+            recovery_tokens_collection().count_documents({}),
+            0,
+        )
 
     def test_reset_email_link_resets_password(self):
         user = self.create_user("resetuser", "reset@example.com")

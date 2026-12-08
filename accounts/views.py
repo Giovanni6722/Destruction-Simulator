@@ -1,4 +1,6 @@
 import json
+import logging
+import smtplib
 
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -21,6 +23,7 @@ from . import users
 
 
 USERNAME_MAX_LENGTH = 25
+logger = logging.getLogger(__name__)
 
 RECOVERY_MESSAGE = (
     "If an account exists with that email address, "
@@ -28,6 +31,9 @@ RECOVERY_MESSAGE = (
 )
 RECOVERY_RATE_LIMIT_MESSAGE = (
     "Too many recovery requests. Please try again later."
+)
+RECOVERY_DELIVERY_ERROR = (
+    "Recovery email delivery failed. Please try again later."
 )
 
 
@@ -44,6 +50,35 @@ def recovery_email_configuration_error():
         {"error": "Recovery email delivery is not configured."},
         status=503,
     )
+
+
+def send_recovery_email(subject, message, email):
+    try:
+        sent_count = send_mail(
+            subject=subject,
+            message=message,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[email],
+            fail_silently=False,
+        )
+    except (OSError, smtplib.SMTPException) as error:
+        logger.error(
+            "Recovery email delivery failed (%s).",
+            type(error).__name__,
+        )
+        return JsonResponse(
+            {"error": RECOVERY_DELIVERY_ERROR},
+            status=503,
+        )
+
+    if sent_count != 1:
+        logger.error("Recovery email backend did not send a message.")
+        return JsonResponse(
+            {"error": RECOVERY_DELIVERY_ERROR},
+            status=503,
+        )
+
+    return None
 
 
 def parse_json(request):
@@ -272,16 +307,16 @@ def forgot_username(request):
     user = users.get_by_email(email)
 
     if user:
-        send_mail(
+        delivery_error = send_recovery_email(
             subject="Your Destruction Simulator username",
             message=(
                 f"Hello,\n\nYour username is: {user['username']}\n\n"
                 "If you did not request this email, you can ignore it."
             ),
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[email],
-            fail_silently=False,
+            email=email,
         )
+        if delivery_error:
+            return delivery_error
 
     return JsonResponse({"message": RECOVERY_MESSAGE})
 
@@ -316,7 +351,7 @@ def forgot_password(request):
 
         reset_url = request.build_absolute_uri("/frontend/") + "?" + token
 
-        send_mail(
+        delivery_error = send_recovery_email(
             subject="Reset your Destruction Simulator password",
             message=(
                 "Hello,\n\n"
@@ -325,10 +360,11 @@ def forgot_password(request):
                 "This link expires in 30 minutes and can only be used once.\n\n"
                 "If you did not request this, you can ignore this email."
             ),
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[email],
-            fail_silently=False,
+            email=email,
         )
+        if delivery_error:
+            users.discard_password_reset_token(token)
+            return delivery_error
 
     return JsonResponse({"message": RECOVERY_MESSAGE})
 
