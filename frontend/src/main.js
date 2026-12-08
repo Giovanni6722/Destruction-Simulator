@@ -22,7 +22,8 @@ const SIZES = [
   { name: 'Huge', width: 240, height: 180 },
 ];
 const TICKS_PER_SECOND = 60; // engine ticks per second at 1x speed
-const MAX_TICKS_PER_FRAME = 16; // a slow frame never runs more than this many ticks
+const MAX_TICKS_PER_FRAME = 6;
+const SIM_BUDGET_MS = 10;
 const MAX_UNDO = 30;
 
 const $ = (id) => document.getElementById(id);
@@ -360,6 +361,9 @@ let last = performance.now();
 let owed = 0;
 let frames = 0;
 let windowStart = last;
+let tickCost = 0;
+let tickMs = 0;
+let drawMs = 0;
 
 function frame(now) {
   const dt = Math.min(now - last, 100);
@@ -369,9 +373,14 @@ function frame(now) {
   if (!state.paused) {
     owed += (dt / 1000) * TICKS_PER_SECOND * state.speed;
     const whole = Math.floor(owed);
-    const ticks = Math.min(whole, MAX_TICKS_PER_FRAME);
-    owed = whole > MAX_TICKS_PER_FRAME ? 0 : owed - ticks;
+    const maxTicks = Math.max(1, Math.min(MAX_TICKS_PER_FRAME, Math.floor(SIM_BUDGET_MS / tickCost)));
+    const ticks = Math.min(whole, maxTicks);
+    owed = whole > maxTicks ? 0 : owed - ticks;
+    const tickStart = performance.now();
     for (let i = 0; i < ticks; i++) world.step();
+    const spent = performance.now() - tickStart;
+    tickMs += spent;
+    if (ticks > 0) tickCost = spent / ticks;
     if (ticks > 0) {
       const { blast, steam, fire } = watch(world);
       if (blast) boom(blast);
@@ -384,7 +393,9 @@ function frame(now) {
   const blowing = !erasing && state.material === BLOW;
   const preview = hover && !erasing && !blowing ? previewPixels() : [];
   for (const [i, pixel] of preview) world.grid.cells[i] = pixel;
+  const drawStart = performance.now();
   draw(world);
+  drawMs += performance.now() - drawStart;
   for (const [i] of preview) world.grid.cells[i] = null;
   if (hover) { // a light edge marks it as a preview; erasing shows the whole stamp in red, blowing a blue edge
     ctx.fillStyle = erasing ? 'rgba(255, 92, 92, 0.4)' : blowing ? 'rgba(125, 200, 255, 0.6)' : 'rgba(255, 255, 255, 0.3)';
@@ -395,7 +406,11 @@ function frame(now) {
   frames++;
   if (now - windowStart >= 500) {
     const fps = Math.round((frames * 1000) / (now - windowStart));
-    $('stats').textContent = `FPS ${fps} · Particles ${world.grid.cells.filter(Boolean).length.toLocaleString()}`;
+    const perFrame = (ms) => (ms / frames).toFixed(1);
+    $('stats').textContent = `FPS ${fps} · Sim ${perFrame(tickMs)} ms · Draw ${perFrame(drawMs)} ms · `
+      + `Particles ${world.grid.cells.filter(Boolean).length.toLocaleString()}`;
+    tickMs = 0;
+    drawMs = 0;
     frames = 0;
     windowStart = now;
   }

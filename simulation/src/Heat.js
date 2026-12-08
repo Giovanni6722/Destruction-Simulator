@@ -68,13 +68,17 @@ export class HeatField {
     const cells = grid.cells;
 
     // 1. Sources.
+    let anyHeat = false;
     for (let i = 0; i < cells.length; i++) {
       const pixel = cells[i];
-      if (pixel === null) continue;
-      if (pixel.type === 'fire' || pixel.type === 'lava') values[i] = FIRE_TEMPERATURE;
-      else if (pixel.type === 'metal') values[i] = Math.max(values[i], METAL_TEMPERATURES[pixel.heatLevel] ?? 0);
-      else if (typeof pixel.temperature === 'number') values[i] = pixel.temperature;
+      if (pixel !== null) {
+        if (pixel.type === 'fire' || pixel.type === 'lava') values[i] = FIRE_TEMPERATURE;
+        else if (pixel.type === 'metal') values[i] = Math.max(values[i], METAL_TEMPERATURES[pixel.heatLevel] ?? 0);
+        else if (typeof pixel.temperature === 'number') values[i] = pixel.temperature;
+      }
+      if (values[i] !== 0) anyHeat = true;
     }
+    if (!anyHeat) return;
 
     this.findOpenCells(cells);
 
@@ -103,6 +107,8 @@ export class HeatField {
   }
 
   conduct(cells, a, b) {
+    const difference = this.values[b] - this.values[a];
+    if (difference === 0) return;
     const pixelA = cells[a];
     const pixelB = cells[b];
     const thermalA = pixelA ?? AIR;
@@ -111,7 +117,7 @@ export class HeatField {
     const typeA = pixelA?.type ?? null;
     const typeB = pixelB?.type ?? null;
     if (typeA !== typeB) rate *= isAir(pixelA) || isAir(pixelB) ? AIR_CONTACT_FACTOR : CONTACT_FACTOR;
-    const flow = rate * (this.values[b] - this.values[a]);
+    const flow = rate * difference;
     if (flow === 0) return;
     this.next[a] += flow / thermalA.heatCapacity;
     this.next[b] -= flow / thermalB.heatCapacity;
