@@ -24,9 +24,9 @@ function proxy(req, res) {
 
 createServer(async (req, res) => {
   try {
-    const { pathname } = new URL(req.url, 'http://localhost');
+    const { pathname, search } = new URL(req.url, 'http://localhost');
     if (pathname.startsWith('/api/')) return proxy(req, res);
-    if (pathname === '/') return res.writeHead(302, { Location: '/frontend/' }).end();
+    if (pathname === '/') return res.writeHead(302, { Location: `/frontend/${search}` }).end();
     const file = normalize(join(root, decodeURIComponent(pathname.endsWith('/') ? `${pathname}index.html` : pathname)));
     if (!allowed.some((dir) => file.startsWith(dir))) return res.writeHead(403).end('Forbidden');
     res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' }).end(await readFile(file));

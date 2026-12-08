@@ -1,8 +1,10 @@
 import json
+from urllib.parse import urlsplit
 
 import mongomock
 from django.contrib.auth.hashers import check_password
-from django.test import SimpleTestCase
+from django.core import mail
+from django.test import SimpleTestCase, override_settings
 
 from . import users
 from .mongo import use_test_database
@@ -352,3 +354,59 @@ class CsrfTokenTests(MongoTestCase):
         self.assertIn("csrfToken", response.json())
         self.assertTrue(response.json()["csrfToken"])
         self.assertIn("csrftoken", response.cookies)
+
+
+@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+class PasswordResetTests(MongoTestCase):
+
+    def test_reset_email_link_resets_password(self):
+        user = self.create_user("resetuser", "reset@example.com")
+
+        response = self.client.post(
+            "/api/accounts/forgot-password/",
+            data=json.dumps({"email": user["email"]}),
+            content_type="application/json",
+            HTTP_HOST="localhost:8080",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(mail.outbox), 1)
+
+        reset_link = next(
+            line for line in mail.outbox[0].body.splitlines()
+            if line.startswith("http")
+        )
+        parsed_link = urlsplit(reset_link)
+        self.assertEqual(parsed_link.path, "/frontend/")
+        token = parsed_link.query
+        self.assertNotIn("=", token)
+
+        redirect = self.client.get(f"/frontend/?{token}")
+        self.assertEqual(redirect.status_code, 302)
+        self.assertEqual(
+            redirect["Location"],
+            f"/static/frontend/index.html?{token}",
+        )
+
+        message = mail.outbox[0].message()
+        text_body = message.get_body(preferencelist=("plain",))
+        self.assertEqual(
+            text_body["Content-Transfer-Encoding"],
+            "7bit",
+        )
+        self.assertIn(reset_link, text_body.get_content())
+
+        response = self.client.post(
+            "/api/accounts/reset-password/",
+            data=json.dumps({
+                "token": token,
+                "password": "AnotherSecurePass123!",
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        updated_user = self.find(_id=user["_id"])
+        self.assertTrue(
+            check_password("AnotherSecurePass123!", updated_user["password"])
+        )
