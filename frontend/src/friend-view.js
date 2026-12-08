@@ -18,18 +18,21 @@ export function say(text, kind = '') {
 
 /** load(simulationData) puts a build on the canvas. Returns show(friend) and hide(). */
 export function setupFriendView(load, createPixel) {
-  const found = new Map(); // creation id -> creation, so a refresh doesn't fetch every build again
+  const found = new Map(); // creation id -> its download, so each build is only fetched once
   let friend = null;
-  let shown = ''; // ids of the messages on screen, so nothing is redrawn until something changes
+  let shown = ''; // what is on screen, so nothing is redrawn until something changes
   let timer;
   let visit = 0; // goes up whenever a friend is opened or closed, to tell when something started on an old one
   let asks = 0; // checks for messages are numbered...
   let drawn = 0; // ...so an older answer can't draw over a newer one
 
-  const getCreation = async (id) => {
+  // The download is remembered as soon as it starts, so asking again before it finishes doesn't repeat it.
+  const getCreation = (id) => {
     if (!found.has(id)) {
-      const creation = await api(`/api/creations/${encodeURIComponent(id)}/`).catch(() => null);
-      if (creation) found.set(id, creation);
+      found.set(id, api(`/api/creations/${encodeURIComponent(id)}/`).catch(() => {
+        found.delete(id); // a failed one is tried again next time
+        return null;
+      }));
     }
     return found.get(id);
   };
@@ -46,11 +49,13 @@ export function setupFriendView(load, createPixel) {
 
   async function showMessages() {
     const asked = friend;
+    if (!asked) return; // closed meanwhile, so there is nobody to check
     const number = ++asks;
     const { messages } = await api(`/api/friends/messages/${encodeURIComponent(asked.id)}/`);
     const builds = messages.filter((m) => m.message_type === 'creation').reverse(); // newest first
     const creations = await Promise.all(builds.map((m) => getCreation(m.creation_id)));
-    const ids = messages.map((m) => m.id).join();
+    // the messages, plus which builds downloaded, so one that only loads on a later try still gets drawn
+    const ids = `${messages.map((m) => m.id).join()}|${creations.map(Boolean).join()}`;
     if (asked !== friend || number <= drawn) return; // another friend was picked, or a newer answer is here
     drawn = number;
     if (ids === shown) return; // nothing is new
@@ -101,7 +106,7 @@ export function setupFriendView(load, createPixel) {
       try {
         await api('/api/friends/messages/share/', { recipient_id: to.id, creation_id: creation.id });
         say(`Sent "${creation.title}" to ${to.username}.`, 'ok');
-        if (friend) await update();
+        await update();
       } catch (error) {
         say(here === visit ? error.message : `"${creation.title}" wasn't sent to ${to.username}: ${error.message}`, 'bad');
       }
@@ -123,7 +128,7 @@ export function setupFriendView(load, createPixel) {
         input.value = '';
         say('');
       }
-      if (friend) await update();
+      await update();
     } catch (error) {
       // what they typed stays in the box to try again, unless they have moved on
       say(here === visit ? error.message : `Your message to ${to.username} wasn't sent: ${error.message}`, 'bad');

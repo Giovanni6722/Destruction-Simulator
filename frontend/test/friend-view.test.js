@@ -253,3 +253,41 @@ test('a build that fails to send after you switch friends says who it was for', 
   await sending;
   assert.equal(page.page['friends-message'].textContent, '"Build lake" wasn\'t sent to Michael: Not friends.');
 });
+
+test('closing the friend while a message is still sending causes no error', async () => {
+  const page = setup();
+  await page.view.show(MICHAEL);
+  const answers = holdBack('/api/friends/messages/send/');
+  const sending = page.submit('hello');
+  await settle();
+  page.view.hide();
+  answers[0]();
+  await sending;
+  assert.equal(page.page['friends-message']?.textContent, undefined);
+});
+
+test('a build shared more than once is only downloaded once', async () => {
+  const page = setup({ messages: [shared('1', 'michael-id', 'castle'), shared('2', 'me', 'castle')] });
+  const downloads = holdBack('/api/creations/castle/');
+  const showing = page.view.show(MICHAEL);
+  await settle();
+  assert.equal(downloads.length, 1);
+  downloads[0]();
+  await showing;
+  assert.equal(page.list('friend-builds').length, 2);
+});
+
+test('a build that failed to download appears once a later check gets it', async () => {
+  const page = setup({ messages: [shared('1', 'michael-id', 'castle')] });
+  const downloads = holdBack('/api/creations/castle/');
+  const showing = page.view.show(MICHAEL);
+  await settle();
+  downloads[0](json(500, { error: 'Server error' }));
+  await showing;
+  assert.deepEqual(page.words('friend-builds'), ['Nothing shared yet.']);
+  const check = page.tick();
+  await settle();
+  downloads[1]();
+  await check;
+  assert.equal(page.list('friend-builds')[0].children[1]?.textContent, 'Build castle');
+});
