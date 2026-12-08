@@ -250,12 +250,9 @@ api('/api/accounts/profile/')
   .then((user) => showUser(user.username))
   .catch(() => {});
 
-// Check whether the page was opened using a password reset link.
-const params = new URLSearchParams(window.location.search);
-const tokenFromUrl = params.get('reset_token')
-  ?? (window.location.search.includes('=')
-    ? null
-    : params.keys().next().value);
+// Check whether the page was opened using a password reset link (…/frontend/#reset=<token>).
+// The token is in the # part, which the browser never sends to the server.
+const tokenFromUrl = new URLSearchParams(window.location.hash.slice(1)).get('reset');
 
 if (tokenFromUrl) {
   resetToken = tokenFromUrl;
@@ -264,7 +261,7 @@ if (tokenFromUrl) {
   window.history.replaceState(
     {},
     document.title,
-    window.location.pathname + window.location.hash
+    window.location.pathname + window.location.search
   );
 
   openDialog(

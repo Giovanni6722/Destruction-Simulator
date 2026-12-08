@@ -1,4 +1,6 @@
 import json
+import logging
+import smtplib
 
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -19,6 +21,7 @@ from pymongo.errors import DuplicateKeyError
 
 from . import users
 
+logger = logging.getLogger(__name__)
 
 USERNAME_MAX_LENGTH = 25
 
@@ -29,12 +32,14 @@ RECOVERY_MESSAGE = (
 RECOVERY_RATE_LIMIT_MESSAGE = (
     "Too many recovery requests. Please try again later."
 )
+RECOVERY_SEND_FAILED_MESSAGE = (
+    "We couldn't send the email right now. Please try again later."
+)
 
 
 def recovery_email_configuration_error():
-    if settings.EMAIL_BACKEND != (
-        "django.core.mail.backends.smtp.EmailBackend"
-    ):
+    backend = settings.MAILERS["default"]["BACKEND"]
+    if backend != "django.core.mail.backends.smtp.EmailBackend":
         return None
 
     if settings.RESEND_API_KEY and settings.RESEND_FROM_EMAIL:
@@ -44,6 +49,26 @@ def recovery_email_configuration_error():
         {"error": "Recovery email delivery is not configured."},
         status=503,
     )
+
+
+def send_recovery_email(subject, message, email):
+    """Send one recovery email. Returns False (and logs why) if the mail server refuses it.
+
+    Resend refuses every recipient but the Resend account's own address until the sender's
+    domain is verified, so a refusal here usually means RESEND_FROM_EMAIL needs a verified domain.
+    """
+    try:
+        send_mail(
+            subject=subject,
+            message=message,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[email],
+            fail_silently=False,
+        )
+    except (smtplib.SMTPException, OSError):
+        logger.exception("Recovery email could not be sent")
+        return False
+    return True
 
 
 def parse_json(request):
@@ -271,17 +296,15 @@ def forgot_username(request):
 
     user = users.get_by_email(email)
 
-    if user:
-        send_mail(
-            subject="Your Destruction Simulator username",
-            message=(
-                f"Hello,\n\nYour username is: {user['username']}\n\n"
-                "If you did not request this email, you can ignore it."
-            ),
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[email],
-            fail_silently=False,
-        )
+    if user and not send_recovery_email(
+        subject="Your Destruction Simulator username",
+        message=(
+            f"Hello,\n\nYour username is: {user['username']}\n\n"
+            "If you did not request this email, you can ignore it."
+        ),
+        email=email,
+    ):
+        return JsonResponse({"error": RECOVERY_SEND_FAILED_MESSAGE}, status=502)
 
     return JsonResponse({"message": RECOVERY_MESSAGE})
 
@@ -314,9 +337,11 @@ def forgot_password(request):
     if user:
         token = users.create_password_reset_token(user)
 
-        reset_url = request.build_absolute_uri("/frontend/") + "?" + token
+        # The token rides in the # part of the link, which browsers never send to a server,
+        # so it can't end up in Render's request logs.
+        reset_url = request.build_absolute_uri("/frontend/") + "#reset=" + token
 
-        send_mail(
+        if not send_recovery_email(
             subject="Reset your Destruction Simulator password",
             message=(
                 "Hello,\n\n"
@@ -325,10 +350,10 @@ def forgot_password(request):
                 "This link expires in 30 minutes and can only be used once.\n\n"
                 "If you did not request this, you can ignore this email."
             ),
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[email],
-            fail_silently=False,
-        )
+            email=email,
+        ):
+            users.delete_password_reset_tokens(user)
+            return JsonResponse({"error": RECOVERY_SEND_FAILED_MESSAGE}, status=502)
 
     return JsonResponse({"message": RECOVERY_MESSAGE})
 

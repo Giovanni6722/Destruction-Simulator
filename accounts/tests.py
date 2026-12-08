@@ -1,5 +1,7 @@
 import json
-from urllib.parse import urlsplit
+import smtplib
+from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 import mongomock
 from django.contrib.auth.hashers import check_password
@@ -356,11 +358,15 @@ class CsrfTokenTests(MongoTestCase):
         self.assertIn("csrftoken", response.cookies)
 
 
-@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+SMTP_MAILERS = {
+    "default": {"BACKEND": "django.core.mail.backends.smtp.EmailBackend"},
+}
+
+
 class PasswordResetTests(MongoTestCase):
 
     @override_settings(
-        EMAIL_BACKEND="django.core.mail.backends.smtp.EmailBackend",
+        MAILERS=SMTP_MAILERS,
         RESEND_API_KEY="",
         RESEND_FROM_EMAIL="",
     )
@@ -412,22 +418,17 @@ class PasswordResetTests(MongoTestCase):
         )
         parsed_link = urlsplit(reset_link)
         self.assertEqual(parsed_link.path, "/frontend/")
-        token = parsed_link.query
-        self.assertNotIn("=", token)
+        # The token is in the # part, so it never reaches the server or its logs.
+        self.assertEqual(parsed_link.query, "")
+        token = parse_qs(parsed_link.fragment)["reset"][0]
 
-        redirect = self.client.get(f"/frontend/?{token}")
+        redirect = self.client.get("/frontend/")
         self.assertEqual(redirect.status_code, 302)
-        self.assertEqual(
-            redirect["Location"],
-            f"/static/frontend/index.html?{token}",
-        )
+        self.assertEqual(redirect["Location"], "/static/frontend/index.html")
 
+        # Long lines are sent quoted-printable; a mail client decodes them back to the whole link.
         message = mail.outbox[0].message()
         text_body = message.get_body(preferencelist=("plain",))
-        self.assertEqual(
-            text_body["Content-Transfer-Encoding"],
-            "7bit",
-        )
         self.assertIn(reset_link, text_body.get_content())
 
         response = self.client.post(
@@ -444,3 +445,66 @@ class PasswordResetTests(MongoTestCase):
         self.assertTrue(
             check_password("AnotherSecurePass123!", updated_user["password"])
         )
+
+    def test_reset_link_works_only_once(self):
+        user = self.create_user("onceuser", "once@example.com")
+        self.client.post(
+            "/api/accounts/forgot-password/",
+            data=json.dumps({"email": user["email"]}),
+            content_type="application/json",
+        )
+        link = next(
+            line for line in mail.outbox[0].body.splitlines()
+            if line.startswith("http")
+        )
+        token = parse_qs(urlsplit(link).fragment)["reset"][0]
+
+        for expected in (200, 400):
+            response = self.client.post(
+                "/api/accounts/reset-password/",
+                data=json.dumps({"token": token, "password": "AnotherSecurePass123!"}),
+                content_type="application/json",
+            )
+            self.assertEqual(response.status_code, expected)
+
+    def test_refused_email_answers_502_and_drops_the_token(self):
+        user = self.create_user("refused", "refused@example.com")
+        refusal = smtplib.SMTPRecipientsRefused({user["email"]: (550, b"not allowed")})
+
+        with mock.patch("accounts.views.send_mail", side_effect=refusal),                 self.assertLogs("accounts.views", level="ERROR"):
+            response = self.client.post(
+                "/api/accounts/forgot-password/",
+                data=json.dumps({"email": user["email"]}),
+                content_type="application/json",
+            )
+
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("couldn't send", response.json()["error"])
+        tokens = users.recovery_tokens_collection().count_documents({"user_id": user["_id"]})
+        self.assertEqual(tokens, 0)
+
+    def test_refused_username_email_answers_502(self):
+        user = self.create_user("refused2", "refused2@example.com")
+
+        with mock.patch("accounts.views.send_mail", side_effect=OSError("timed out")),                 self.assertLogs("accounts.views", level="ERROR"):
+            response = self.client.post(
+                "/api/accounts/forgot-username/",
+                data=json.dumps({"email": user["email"]}),
+                content_type="application/json",
+            )
+
+        self.assertEqual(response.status_code, 502)
+
+    def test_recovery_emails_are_capped_across_the_site(self):
+        limit = users.RECOVERY_EMAIL_SITE_LIMIT_PER_HOUR
+
+        for n in range(limit):
+            self.assertTrue(users.allow_recovery_email(f"person{n}@example.com"))
+
+        self.assertFalse(users.allow_recovery_email("one-more@example.com"))
+
+    def test_an_address_over_its_limit_does_not_use_up_the_site_limit(self):
+        for _ in range(users.RECOVERY_EMAIL_SITE_LIMIT_PER_HOUR + 5):
+            users.allow_recovery_email("spammed@example.com")
+
+        self.assertTrue(users.allow_recovery_email("someone-else@example.com"))

@@ -20,6 +20,9 @@ from .mongo import (
 SESSION_USER_KEY = "user_id"
 RESET_TOKEN_EXPIRY_MINUTES = 30
 RECOVERY_EMAIL_LIMIT_PER_HOUR = 3
+# Across the whole site, so cycling through many addresses can't use up the Resend quota
+# (the free plan sends 100 emails a day).
+RECOVERY_EMAIL_SITE_LIMIT_PER_HOUR = 30
 RECOVERY_EMAIL_WINDOW_SECONDS = 60 * 60
 
 
@@ -88,13 +91,23 @@ def update_user(user, username, email):
 
 
 def allow_recovery_email(email):
-    """Allow at most three recovery emails per address in each hour."""
-    now = datetime.now(timezone.utc)
-    window_start = int(now.timestamp()) // RECOVERY_EMAIL_WINDOW_SECONDS
+    """Allow three recovery emails per address, and thirty for the whole site, each hour."""
     email_hash = hashlib.sha256(
         email.lower().strip().encode()
     ).hexdigest()
-    bucket_id = f"{window_start}:{email_hash}"
+
+    # Count the address first, so one address over its limit can't use up the site's.
+    if _count_recovery_request(email_hash) > RECOVERY_EMAIL_LIMIT_PER_HOUR:
+        return False
+
+    return _count_recovery_request("site") <= RECOVERY_EMAIL_SITE_LIMIT_PER_HOUR
+
+
+def _count_recovery_request(key):
+    """Add one to this hour's counter for key and return the new count."""
+    now = datetime.now(timezone.utc)
+    window_start = int(now.timestamp()) // RECOVERY_EMAIL_WINDOW_SECONDS
+    bucket_id = f"{window_start}:{key}"
     expires_at = datetime.fromtimestamp(
         (window_start + 1) * RECOVERY_EMAIL_WINDOW_SECONDS,
         timezone.utc,
@@ -118,7 +131,7 @@ def allow_recovery_email(email):
             return_document=ReturnDocument.AFTER,
         )
 
-    return record["count"] <= RECOVERY_EMAIL_LIMIT_PER_HOUR
+    return record["count"]
 
 
 def create_password_reset_token(user):
@@ -126,17 +139,12 @@ def create_password_reset_token(user):
     raw_token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
 
-    collection = recovery_tokens_collection()
-
     # Invalidate any previously issued reset tokens for this account.
-    collection.delete_many({
-        "user_id": user["_id"],
-        "purpose": "password_reset",
-    })
+    delete_password_reset_tokens(user)
 
     now = datetime.now(timezone.utc)
 
-    collection.insert_one({
+    recovery_tokens_collection().insert_one({
         "user_id": user["_id"],
         "token_hash": token_hash,
         "purpose": "password_reset",
@@ -149,6 +157,14 @@ def create_password_reset_token(user):
     # Only the raw token is sent to the user.
     # MongoDB stores its SHA-256 hash.
     return raw_token
+
+
+def delete_password_reset_tokens(user):
+    """Remove every unused reset token for this account."""
+    recovery_tokens_collection().delete_many({
+        "user_id": user["_id"],
+        "purpose": "password_reset",
+    })
 
 
 def get_password_reset_user(raw_token):
