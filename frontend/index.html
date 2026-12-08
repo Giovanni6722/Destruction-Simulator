@@ -63,6 +63,15 @@
               <button id="erase" title="Erase (E)" aria-pressed="false">Erase</button>
               <button id="blow" title="Blow: drag to push cells, faster for a stronger push (B)" aria-pressed="false">Blow</button>
               <button id="clear">Clear</button>
+              <label>
+                Scene
+                <select id="scene" title="Load a ready-made demo scene">
+                  <option value="" selected>Pick one…</option>
+                </select>
+              </label>
+              <button id="surprise" class="gold" title="Load a random demo scene (S)">Surprise me</button>
+              <button id="present" title="Fill the screen with the canvas; Esc to exit (F)">Full screen</button>
+              <button id="mute" title="Sound on or off (M)" aria-pressed="false">Sound: on</button>
               <button id="post-build" class="gold">Post Build</button>
               <button id="browse-builds">Browse Builds</button>
               <button id="save-creation">Save Creation</button>
@@ -186,6 +195,9 @@
           <tr><td><kbd>B</kbd></td><td>Blow (drag to push cells)</td></tr>
           <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Previous / next element</td></tr>
           <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Smaller / bigger brush</td></tr>
+          <tr><td><kbd>F</kbd></td><td>Full screen (<kbd>Esc</kbd> exits)</td></tr>
+          <tr><td><kbd>S</kbd></td><td>Surprise me (random scene)</td></tr>
+          <tr><td><kbd>M</kbd></td><td>Sound on / off</td></tr>
         </table>
         <button type="button" data-close>Close</button>
       </div>

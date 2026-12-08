@@ -8,6 +8,9 @@ import { setupLocalCreations } from './localCreations.js';
 import { addHoverEffect } from './hover.js';
 import { shortcutFor } from './shortcuts.js';
 import { setupTutorial } from './tutorial.js';
+import { SCENES, loadScene } from './scenes.js';
+import { createWatcher } from './effects.js';
+import { createSound } from './sound.js';
 
 const WIDTH = 120; // default (Medium) canvas size; the backend's creations/materials.py mirrors these two numbers
 const HEIGHT = 90;
@@ -62,6 +65,7 @@ function applySize(next) {
   canvas.width = size.width;
   canvas.height = size.height;
   canvas.style.aspectRatio = `${size.width} / ${size.height}`;
+  canvas.style.setProperty('--ratio', size.width / size.height); // for full screen's sizing
   draw = createRenderer(ctx, size.width, size.height);
   stroke = null;
   for (const button of $('sizes').children) button.setAttribute('aria-pressed', button.dataset.size === size.name);
@@ -208,6 +212,48 @@ $('undo').onclick = () => {
 };
 $('clear').onclick = () => { pushUndo(); world.grid.cells.fill(null); };
 $('step').onclick = () => world.step();
+
+// Demo scenes (src/scenes.js): pick one, or Surprise me for a random one. Either can be undone.
+for (const [id, { name }] of Object.entries(SCENES)) $('scene').append(new Option(name, id));
+const showScene = (id) => {
+  pushUndo();
+  $('scene').value = loadScene(world, id);
+};
+$('scene').onchange = (e) => { if (e.target.value) showScene(e.target.value); };
+$('surprise').onclick = () => showScene();
+
+// Full screen: the screen alone fills the display, and Esc leaves it. Where fullscreen is refused (some
+// embedded or locked-down browsers), it fills the window instead.
+$('present').onclick = () => {
+  const screen = document.querySelector('.screen');
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (screen.classList.contains('presenting')) screen.classList.remove('presenting');
+  else screen.requestFullscreen().catch(() => screen.classList.add('presenting'));
+};
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') document.querySelector('.screen').classList.remove('presenting');
+});
+
+// Sound (src/sound.js), and the blasts, steam and fire that set it off (src/effects.js).
+const sound = createSound();
+const watch = createWatcher();
+const showMute = () => {
+  $('mute').textContent = sound.muted ? 'Sound: off' : 'Sound: on';
+  $('mute').setAttribute('aria-pressed', sound.muted);
+};
+$('mute').onclick = () => { sound.toggleMute(); showMute(); };
+showMute();
+
+// A blast shakes and flashes the screen; restarting the animation lets a chain of blasts each get one.
+function boom(strength) {
+  const screen = document.querySelector('.screen');
+  screen.style.setProperty('--blast', 0.3 + 0.7 * strength);
+  screen.classList.remove('boom');
+  void screen.offsetWidth; // the browser must see the class gone before it is added again
+  screen.classList.add('boom');
+  sound.boom(strength);
+}
+document.querySelector('.screen').onanimationend = (e) => { if (e.animationName === 'shake') e.currentTarget.classList.remove('boom'); };
 $('speed').onchange = (e) => { state.speed = Number(e.target.value); };
 $('brush').oninput = (e) => { state.brush = Number(e.target.value); };
 for (const button of $('shapes').children) {
@@ -326,6 +372,12 @@ function frame(now) {
     const ticks = Math.min(whole, MAX_TICKS_PER_FRAME);
     owed = whole > MAX_TICKS_PER_FRAME ? 0 : owed - ticks;
     for (let i = 0; i < ticks; i++) world.step();
+    if (ticks > 0) {
+      const { blast, steam, fire } = watch(world);
+      if (blast) boom(blast);
+      if (steam) sound.hiss(steam);
+      sound.crackle(fire);
+    }
   }
   // Brush preview: the element is drawn into the empty cells it would fill, then taken out again.
   const erasing = stroke?.erase || state.material === ERASE;
