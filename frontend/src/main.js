@@ -8,6 +8,10 @@ import { setupLocalCreations } from './localCreations.js';
 import { addHoverEffect } from './hover.js';
 import { shortcutFor } from './shortcuts.js';
 import { setupTutorial } from './tutorial.js';
+import { SCENES, loadScene } from './scenes.js';
+import { createWatcher } from './effects.js';
+import { createSound } from './sound.js';
+import { createBlackHoles } from './blackhole.js';
 
 const WIDTH = 120; // default (Medium) canvas size; the backend's creations/materials.py mirrors these two numbers
 const HEIGHT = 90;
@@ -56,6 +60,9 @@ let size = SIZES[1]; // the current canvas size (an entry of SIZES)
 let world;
 let draw;
 
+const HOLE = 'blackhole'; // the black hole tool (src/blackhole.js): a click drops one
+const holes = createBlackHoles();
+
 // Starts a fresh, empty canvas of the given size.
 function applySize(next) {
   size = next;
@@ -63,8 +70,10 @@ function applySize(next) {
   canvas.width = size.width;
   canvas.height = size.height;
   canvas.style.aspectRatio = `${size.width} / ${size.height}`;
+  canvas.style.setProperty('--ratio', size.width / size.height); // for full screen's sizing
   draw = createRenderer(ctx, size.width, size.height);
   stroke = null;
+  holes.clear();
   for (const button of $('sizes').children) button.setAttribute('aria-pressed', button.dataset.size === size.name);
 }
 
@@ -73,6 +82,7 @@ function selectMaterial(type) {
   for (const button of $('materials').children) button.setAttribute('aria-pressed', button.dataset.material === type);
   $('erase').setAttribute('aria-pressed', type === ERASE);
   $('blow').setAttribute('aria-pressed', type === BLOW);
+  $(HOLE).setAttribute('aria-pressed', type === HOLE);
 }
 
 // One button per material in the engine's registry, so new materials appear automatically.
@@ -94,6 +104,7 @@ for (const [type, { color }] of Object.entries(MATERIALS)) {
 }
 $('erase').onclick = () => selectMaterial(ERASE);
 $('blow').onclick = () => selectMaterial(BLOW);
+$(HOLE).onclick = () => selectMaterial(HOLE);
 
 // Custom element editor: any change redefines the element and selects it, so the next stroke paints the new version.
 function editCustom(changes) {
@@ -204,11 +215,55 @@ $('undo').onclick = () => {
     if (snapshot.size !== size) applySize(snapshot.size);
     snapshot.types.forEach((type, i) => world.set(i % size.width, Math.floor(i / size.width), type && createPixel(type)));
     world.wind.clear(); // a gust still blowing would push the restored pixels around
+    holes.clear(); // and a black hole would eat them again
   }
   $('undo').disabled = undoStack.length === 0;
 };
-$('clear').onclick = () => { pushUndo(); world.grid.cells.fill(null); };
+$('clear').onclick = () => { pushUndo(); world.grid.cells.fill(null); holes.clear(); };
 $('step').onclick = () => world.step();
+
+// Demo scenes (src/scenes.js): pick one, or Surprise me for a random one. Either can be undone.
+for (const [id, { name }] of Object.entries(SCENES)) $('scene').append(new Option(name, id));
+const showScene = (id) => {
+  pushUndo();
+  holes.clear();
+  $('scene').value = loadScene(world, id);
+};
+$('scene').onchange = (e) => { if (e.target.value) showScene(e.target.value); };
+$('surprise').onclick = () => showScene();
+
+// Full screen: the screen alone fills the display, and Esc leaves it. Where fullscreen is refused (some
+// embedded or locked-down browsers), it fills the window instead.
+$('present').onclick = () => {
+  const screen = document.querySelector('.screen');
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (screen.classList.contains('presenting')) screen.classList.remove('presenting');
+  else screen.requestFullscreen().catch(() => screen.classList.add('presenting'));
+};
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') document.querySelector('.screen').classList.remove('presenting');
+});
+
+// Sound (src/sound.js), and the blasts, steam and fire that set it off (src/effects.js).
+const sound = createSound();
+const watch = createWatcher();
+const showMute = () => {
+  $('mute').textContent = sound.muted ? 'Sound: off' : 'Sound: on';
+  $('mute').setAttribute('aria-pressed', sound.muted);
+};
+$('mute').onclick = () => { sound.toggleMute(); showMute(); };
+showMute();
+
+// A blast shakes and flashes the screen; restarting the animation lets a chain of blasts each get one.
+function boom(strength) {
+  const screen = document.querySelector('.screen');
+  screen.style.setProperty('--blast', 0.3 + 0.7 * strength);
+  screen.classList.remove('boom');
+  void screen.offsetWidth; // the browser must see the class gone before it is added again
+  screen.classList.add('boom');
+  sound.boom(strength);
+}
+document.querySelector('.screen').onanimationend = (e) => { if (e.animationName === 'shake') e.currentTarget.classList.remove('boom'); };
 $('speed').onchange = (e) => { state.speed = Number(e.target.value); };
 $('brush').oninput = (e) => { state.brush = Number(e.target.value); };
 for (const button of $('shapes').children) {
@@ -275,6 +330,11 @@ const stamp = () => {
 canvas.oncontextmenu = (e) => e.preventDefault();
 canvas.onpointerdown = (e) => {
   if (stroke) return;
+  if (state.material === HOLE && e.button !== 2) { // a click drops a black hole; Undo brings back what it eats
+    pushUndo();
+    holes.add(...cellAt(e));
+    return;
+  }
   canvas.setPointerCapture(e.pointerId);
   pushUndo(); // one undo step per stroke, saved before it changes anything
   // point and blowing (the last drag direction) are for the blower.
@@ -331,21 +391,35 @@ function frame(now) {
     const ticks = Math.min(whole, maxTicks);
     owed = whole > maxTicks ? 0 : owed - ticks;
     const tickStart = performance.now();
-    for (let i = 0; i < ticks; i++) world.step();
+    for (let i = 0; i < ticks; i++) {
+      world.step();
+      holes.step(world); // timed with the tick, so the sim budget counts the black hole too
+    }
     const spent = performance.now() - tickStart;
     tickMs += spent;
     if (ticks > 0) tickCost = spent / ticks;
+    if (ticks > 0) {
+      const { blast, steam, fire } = watch(world);
+      if (blast) boom(blast);
+      if (steam) sound.hiss(steam);
+      sound.crackle(fire);
+    }
   }
   // Brush preview: the element is drawn into the empty cells it would fill, then taken out again.
   const erasing = stroke?.erase || state.material === ERASE;
   const blowing = !erasing && state.material === BLOW;
-  const preview = hover && !erasing && !blowing ? previewPixels() : [];
+  const holing = !erasing && state.material === HOLE;
+  const preview = hover && !erasing && !blowing && !holing ? previewPixels() : [];
   for (const [i, pixel] of preview) world.grid.cells[i] = pixel;
   const drawStart = performance.now();
   draw(world);
   drawMs += performance.now() - drawStart;
   for (const [i] of preview) world.grid.cells[i] = null;
-  if (hover) { // a light edge marks it as a preview; erasing shows the whole stamp in red, blowing a blue edge
+  holes.draw(ctx, world.tick);
+  if (hover && holing) { // where the black hole would land
+    ctx.fillStyle = 'rgba(168, 120, 255, 0.7)';
+    for (const [dx, dy] of brushOutline(2)) ctx.fillRect(hover[0] + dx, hover[1] + dy, 1, 1);
+  } else if (hover) { // a light edge marks it as a preview; erasing shows the whole stamp in red, blowing a blue edge
     ctx.fillStyle = erasing ? 'rgba(255, 92, 92, 0.4)' : blowing ? 'rgba(125, 200, 255, 0.6)' : 'rgba(255, 255, 255, 0.3)';
     if (erasing) for (const [dx, dy] of brushOffsets(state.brush, state.shape)) ctx.fillRect(hover[0] + dx, hover[1] + dy, 1, 1);
     for (const [dx, dy] of brushOutline(state.brush, state.shape)) ctx.fillRect(hover[0] + dx, hover[1] + dy, 1, 1);
