@@ -1,9 +1,13 @@
 import json
+import logging
+import smtplib
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.validators import UnicodeUsernameValidator
 from django.core.exceptions import ValidationError
+from django.core.mail import send_mail
 from django.core.validators import MaxLengthValidator, validate_email
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
@@ -18,15 +22,71 @@ from pymongo.errors import DuplicateKeyError
 from . import users
 
 
+USERNAME_MAX_LENGTH = 25
+logger = logging.getLogger(__name__)
+
+RECOVERY_MESSAGE = (
+    "If an account exists with that email address, "
+    "instructions have been sent."
+)
+RECOVERY_RATE_LIMIT_MESSAGE = (
+    "Too many recovery requests. Please try again later."
+)
+RECOVERY_DELIVERY_ERROR = (
+    "Recovery email delivery failed. Please try again later."
+)
+
+
+def recovery_email_configuration_error():
+    if settings.EMAIL_BACKEND != (
+        "django.core.mail.backends.smtp.EmailBackend"
+    ):
+        return None
+
+    if settings.RESEND_API_KEY and settings.RESEND_FROM_EMAIL:
+        return None
+
+    return JsonResponse(
+        {"error": "Recovery email delivery is not configured."},
+        status=503,
+    )
+
+
+def send_recovery_email(subject, message, email):
+    try:
+        sent_count = send_mail(
+            subject=subject,
+            message=message,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[email],
+            fail_silently=False,
+        )
+    except (OSError, smtplib.SMTPException) as error:
+        logger.error(
+            "Recovery email delivery failed (%s).",
+            type(error).__name__,
+        )
+        return JsonResponse(
+            {"error": RECOVERY_DELIVERY_ERROR},
+            status=503,
+        )
+
+    if sent_count != 1:
+        logger.error("Recovery email backend did not send a message.")
+        return JsonResponse(
+            {"error": RECOVERY_DELIVERY_ERROR},
+            status=503,
+        )
+
+    return None
+
+
 def parse_json(request):
     """Parse JSON request data and ensure it is an object."""
     try:
         data = json.loads(request.body)
-    except json.JSONDecodeError:
-        return None, JsonResponse(
-            {"error": "Invalid JSON."},
-            status=400,
-        )
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None, JsonResponse({"error": "Invalid JSON."}, status=400)
 
     if not isinstance(data, dict):
         return None, JsonResponse(
@@ -37,17 +97,22 @@ def parse_json(request):
     return data, None
 
 
-USERNAME_MAX_LENGTH = 25
+def get_string(data, key, default=""):
+    """Return a stripped string value without crashing on other JSON types."""
+    value = data.get(key, default)
+
+    if not isinstance(value, str):
+        return ""
+
+    return value.strip()
 
 
 def validate_username(username):
-    """Check the app's username length limit and Django's username character rules."""
     MaxLengthValidator(USERNAME_MAX_LENGTH)(username)
     UnicodeUsernameValidator()(username)
 
 
 def duplicate_response(email, exclude_id=None):
-    """Build the 409 for a unique-index violation on username or email."""
     field = "Email" if users.email_taken(email, exclude_id) else "Username"
     return JsonResponse({"error": f"{field} already exists."}, status=409)
 
@@ -55,7 +120,6 @@ def duplicate_response(email, exclude_id=None):
 @require_GET
 @ensure_csrf_cookie
 def csrf_token(request):
-    """Return a CSRF token for frontend requests."""
     return JsonResponse({"csrfToken": get_token(request)})
 
 
@@ -65,9 +129,12 @@ def register(request):
     if error_response:
         return error_response
 
-    username = data.get("username", "").strip()
-    email = data.get("email", "").strip().lower()
+    username = get_string(data, "username")
+    email = get_string(data, "email").lower()
     password = data.get("password", "")
+
+    if not isinstance(password, str):
+        password = ""
 
     if not username or not email or not password:
         return JsonResponse(
@@ -78,27 +145,18 @@ def register(request):
     try:
         validate_username(username)
     except ValidationError as error:
-        return JsonResponse(
-            {"error": error.messages},
-            status=400,
-        )
+        return JsonResponse({"error": error.messages}, status=400)
 
     try:
         candidate_user = User(username=username, email=email)
         validate_password(password, user=candidate_user)
     except ValidationError as error:
-        return JsonResponse(
-            {"error": error.messages},
-            status=400,
-        )
+        return JsonResponse({"error": error.messages}, status=400)
 
     try:
         validate_email(email)
     except ValidationError:
-        return JsonResponse(
-            {"error": "Invalid email address."},
-            status=400,
-        )
+        return JsonResponse({"error": "Invalid email address."}, status=400)
 
     try:
         user = users.create_user(username, email, password)
@@ -120,8 +178,11 @@ def user_login(request):
     if error_response:
         return error_response
 
-    username = data.get("username", "").strip()
+    username = get_string(data, "username")
     password = data.get("password", "")
+
+    if not isinstance(password, str):
+        password = ""
 
     if not username or not password:
         return JsonResponse(
@@ -163,6 +224,7 @@ def user_logout(request):
 @require_GET
 def user_profile(request):
     user = users.current_user(request)
+
     if user is None:
         return JsonResponse(
             {"error": "Authentication required."},
@@ -175,6 +237,7 @@ def user_profile(request):
 @require_http_methods(["PUT"])
 def update_profile(request):
     user = users.current_user(request)
+
     if user is None:
         return JsonResponse(
             {"error": "Authentication required."},
@@ -185,8 +248,8 @@ def update_profile(request):
     if error_response:
         return error_response
 
-    username = data.get("username", user["username"]).strip()
-    email = data.get("email", user["email"]).strip().lower()
+    username = get_string(data, "username", user["username"])
+    email = get_string(data, "email", user["email"]).lower()
 
     if not username or not email:
         return JsonResponse(
@@ -197,18 +260,12 @@ def update_profile(request):
     try:
         validate_username(username)
     except ValidationError as error:
-        return JsonResponse(
-            {"error": error.messages},
-            status=400,
-        )
+        return JsonResponse({"error": error.messages}, status=400)
 
     try:
         validate_email(email)
     except ValidationError:
-        return JsonResponse(
-            {"error": "Invalid email address."},
-            status=400,
-        )
+        return JsonResponse({"error": "Invalid email address."}, status=400)
 
     try:
         user = users.update_user(user, username, email)
@@ -220,5 +277,142 @@ def update_profile(request):
             "message": "Profile updated successfully.",
             "user": users.to_public(user),
         },
+        status=200,
+    )
+
+
+@require_POST
+def forgot_username(request):
+    data, error_response = parse_json(request)
+    if error_response:
+        return error_response
+
+    email = get_string(data, "email").lower()
+
+    try:
+        validate_email(email)
+    except ValidationError:
+        return JsonResponse({"error": "Invalid email address."}, status=400)
+
+    config_error = recovery_email_configuration_error()
+    if config_error:
+        return config_error
+
+    if not users.allow_recovery_email(email):
+        return JsonResponse(
+            {"error": RECOVERY_RATE_LIMIT_MESSAGE},
+            status=429,
+        )
+
+    user = users.get_by_email(email)
+
+    if user:
+        delivery_error = send_recovery_email(
+            subject="Your Destruction Simulator username",
+            message=(
+                f"Hello,\n\nYour username is: {user['username']}\n\n"
+                "If you did not request this email, you can ignore it."
+            ),
+            email=email,
+        )
+        if delivery_error:
+            return delivery_error
+
+    return JsonResponse({"message": RECOVERY_MESSAGE})
+
+
+@require_POST
+def forgot_password(request):
+    data, error_response = parse_json(request)
+    if error_response:
+        return error_response
+
+    email = get_string(data, "email").lower()
+
+    try:
+        validate_email(email)
+    except ValidationError:
+        return JsonResponse({"error": "Invalid email address."}, status=400)
+
+    config_error = recovery_email_configuration_error()
+    if config_error:
+        return config_error
+
+    if not users.allow_recovery_email(email):
+        return JsonResponse(
+            {"error": RECOVERY_RATE_LIMIT_MESSAGE},
+            status=429,
+        )
+
+    user = users.get_by_email(email)
+
+    if user:
+        token = users.create_password_reset_token(user)
+
+        reset_url = request.build_absolute_uri("/frontend/") + "?" + token
+
+        delivery_error = send_recovery_email(
+            subject="Reset your Destruction Simulator password",
+            message=(
+                "Hello,\n\n"
+                "A password reset was requested for your account.\n\n"
+                f"Reset your password using this link:\n{reset_url}\n\n"
+                "This link expires in 30 minutes and can only be used once.\n\n"
+                "If you did not request this, you can ignore this email."
+            ),
+            email=email,
+        )
+        if delivery_error:
+            users.discard_password_reset_token(token)
+            return delivery_error
+
+    return JsonResponse({"message": RECOVERY_MESSAGE})
+
+
+@require_POST
+def reset_password(request):
+    data, error_response = parse_json(request)
+    if error_response:
+        return error_response
+
+    token = get_string(data, "token")
+    password = data.get("password", "")
+
+    if not isinstance(password, str):
+        password = ""
+
+    if not token or not password:
+        return JsonResponse(
+            {"error": "Token and new password are required."},
+            status=400,
+        )
+
+    account = users.get_password_reset_user(token)
+
+    if account is None:
+        return JsonResponse(
+            {"error": "This password reset link is invalid or has expired."},
+            status=400,
+        )
+
+    try:
+        candidate_user = User(
+            username=account["username"],
+            email=account["email"],
+        )
+        validate_password(password, user=candidate_user)
+    except ValidationError as error:
+        return JsonResponse({"error": error.messages}, status=400)
+
+    updated_user = users.reset_password(token, password)
+
+    if updated_user is None:
+        return JsonResponse(
+            {"error": "This password reset link is invalid or has expired."},
+            status=400,
+        )
+
+    return JsonResponse(
+        {"message": "Your password has been reset successfully."},
         status=200,
     )

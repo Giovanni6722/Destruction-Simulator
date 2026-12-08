@@ -1,11 +1,15 @@
 import json
+import smtplib
+from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import mongomock
 from django.contrib.auth.hashers import check_password
-from django.test import SimpleTestCase
+from django.core import mail
+from django.test import SimpleTestCase, override_settings
 
 from . import users
-from .mongo import use_test_database
+from .mongo import recovery_tokens_collection, use_test_database
 
 
 class MongoTestCase(SimpleTestCase):
@@ -352,3 +356,121 @@ class CsrfTokenTests(MongoTestCase):
         self.assertIn("csrfToken", response.json())
         self.assertTrue(response.json()["csrfToken"])
         self.assertIn("csrftoken", response.cookies)
+
+
+@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+class PasswordResetTests(MongoTestCase):
+
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.smtp.EmailBackend",
+        RESEND_API_KEY="",
+        RESEND_FROM_EMAIL="",
+    )
+    def test_password_reset_requires_production_email_configuration(self):
+        response = self.client.post(
+            "/api/accounts/forgot-password/",
+            data=json.dumps({"email": "missing@example.com"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 503)
+
+    def test_password_reset_emails_are_rate_limited_per_address(self):
+        user = self.create_user("rateuser", "rate@example.com")
+
+        for _ in range(users.RECOVERY_EMAIL_LIMIT_PER_HOUR):
+            response = self.client.post(
+                "/api/accounts/forgot-password/",
+                data=json.dumps({"email": user["email"]}),
+                content_type="application/json",
+            )
+            self.assertEqual(response.status_code, 200)
+
+        response = self.client.post(
+            "/api/accounts/forgot-password/",
+            data=json.dumps({"email": user["email"]}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(len(mail.outbox), users.RECOVERY_EMAIL_LIMIT_PER_HOUR)
+
+    def test_smtp_failure_returns_json_and_invalidates_reset_token(self):
+        user = self.create_user("mailfail", "mailfail@example.com")
+
+        with patch(
+            "accounts.views.send_mail",
+            side_effect=smtplib.SMTPException("SMTP unavailable"),
+        ):
+            response = self.client.post(
+                "/api/accounts/forgot-password/",
+                data=json.dumps({"email": user["email"]}),
+                content_type="application/json",
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.json(),
+            {
+                "error": (
+                    "Recovery email delivery failed. "
+                    "Please try again later."
+                )
+            },
+        )
+        self.assertEqual(
+            recovery_tokens_collection().count_documents({}),
+            0,
+        )
+
+    def test_reset_email_link_resets_password(self):
+        user = self.create_user("resetuser", "reset@example.com")
+
+        response = self.client.post(
+            "/api/accounts/forgot-password/",
+            data=json.dumps({"email": user["email"]}),
+            content_type="application/json",
+            HTTP_HOST="localhost:8080",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(mail.outbox), 1)
+
+        reset_link = next(
+            line for line in mail.outbox[0].body.splitlines()
+            if line.startswith("http")
+        )
+        parsed_link = urlsplit(reset_link)
+        self.assertEqual(parsed_link.path, "/frontend/")
+        token = parsed_link.query
+        self.assertNotIn("=", token)
+
+        redirect = self.client.get(f"/frontend/?{token}")
+        self.assertEqual(redirect.status_code, 302)
+        self.assertEqual(
+            redirect["Location"],
+            f"/static/frontend/index.html?{token}",
+        )
+
+        message = mail.outbox[0].message()
+        text_body = message.get_body(preferencelist=("plain",))
+        self.assertEqual(
+            text_body["Content-Transfer-Encoding"],
+            "7bit",
+        )
+        self.assertIn(reset_link, text_body.get_content())
+
+        response = self.client.post(
+            "/api/accounts/reset-password/",
+            data=json.dumps({
+                "token": token,
+                "password": "AnotherSecurePass123!",
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        updated_user = self.find(_id=user["_id"])
+        self.assertTrue(
+            check_password("AnotherSecurePass123!", updated_user["password"])
+        )

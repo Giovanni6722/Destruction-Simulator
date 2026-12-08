@@ -27,7 +27,14 @@ def health(request):
 
 
 urlpatterns = [
-    path('', RedirectView.as_view(url='/static/frontend/index.html')),
+    path('', RedirectView.as_view(
+        url='/static/frontend/index.html',
+        query_string=True,
+    )),
+    path('frontend/', RedirectView.as_view(
+        url='/static/frontend/index.html',
+        query_string=True,
+    )),
     path('admin/', admin.site.urls),
     path('health/', health, name='health'),
     path('api/accounts/', include('accounts.urls')),

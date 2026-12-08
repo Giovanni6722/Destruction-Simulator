@@ -294,6 +294,7 @@ button.gold:not(:disabled):hover { color: #000; background: linear-gradient(#fff
 /* Login bar in the banner */
 #login-bar, #login-status { position: relative; z-index: 1; margin-top: 8px; align-items: center; }
 #login-bar input { font: 13px Tahoma, sans-serif; padding: 4px; color: var(--text); background: #000; border: 2px solid; border-color: var(--dark) var(--light) var(--light) var(--dark); }
+#login-bar .login-recovery-links { display: flex; flex-basis: 100%; gap: 8px; }
 #login-status { color: var(--text); text-shadow: 1px 1px 0 #000; }
 #login-status[hidden], #login-bar[hidden] { display: none; }
 
